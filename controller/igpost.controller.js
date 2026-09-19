@@ -233,17 +233,116 @@ function hexToRgb(hex) {
     return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 }
 
-function colorDistance(rgb1, rgb2) {
-    // ponytail: Euclidean RGB is good enough for palette matching; upgrade to CIELAB if users complain
-    return Math.sqrt(
-        (rgb1[0] - rgb2[0]) ** 2 +
-        (rgb1[1] - rgb2[1]) ** 2 +
-        (rgb1[2] - rgb2[2]) ** 2,
-    );
+function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    let h = 0, s = 0, l = (max + min) / 2;
+    if (max !== min) {
+        const d = max - min;
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        switch (max) {
+            case r: h = ((g - b) / d + (g < b ? 6 : 0)) / 6; break;
+            case g: h = ((b - r) / d + 2) / 6; break;
+            case b: h = ((r - g) / d + 4) / 6; break;
+        }
+    }
+    return [h * 360, s * 100, l * 100];
 }
 
-// Max possible RGB distance is sqrt(3 * 255^2) ≈ 441.67
-const MAX_DISTANCE = Math.sqrt(3 * 255 * 255);
+function getPredominantCategories(h, s, l) {
+    if (l < 15) return ["black"];
+    if (l > 85 && s < 25) return ["white"];
+    if (s < 12) return ["gray", "black", "white"];
+
+    if (h >= 345 || h < 15) return ["red", "pink"];
+    if (h >= 15 && h < 45) return l < 45 ? ["brown", "orange"] : ["orange", "brown"];
+    if (h >= 45 && h < 70) return ["yellow", "olive", "lime"];
+    if (h >= 70 && h < 165) return ["green", "lime", "olive", "teal"];
+    if (h >= 165 && h < 200) return ["teal", "cyan", "lightblue"];
+    if (h >= 200 && h < 260) return l > 65 ? ["lightblue", "blue", "cyan"] : ["blue", "lightblue"];
+    if (h >= 260 && h < 315) return ["purple", "pink"];
+    if (h >= 315 && h < 345) return ["pink", "red", "purple"];
+    return [];
+}
+
+function computeImageColorScore(pic, targetHex) {
+    const [tr, tg, tb] = hexToRgb(targetHex);
+    const [th, ts, tl] = rgbToHsl(tr, tg, tb);
+    const targetIsAchromatic = ts < 15 || tl < 12 || tl > 88;
+    const targetCats = getPredominantCategories(th, ts, tl);
+
+    let paletteScore = 0;
+    let bestColor = "";
+    let bestPct = 0;
+    let maxSim = 0;
+
+    // 1. Exact color palette matching
+    for (const [colorHex, pct] of pic.colors || []) {
+        const [pr, pg, pb] = hexToRgb(colorHex);
+        const [ph, ps, pl] = rgbToHsl(pr, pg, pb);
+
+        let sim = 0;
+        if (targetIsAchromatic) {
+            if (tl < 15 && pl < 25) {
+                sim = Math.max(0, 1 - pl / 30);
+            } else if (tl > 85 && pl > 75) {
+                sim = Math.max(0, (pl - 70) / 30);
+            } else if (ps < 20 && Math.abs(pl - tl) < 30) {
+                sim = Math.max(0, 1 - Math.abs(pl - tl) / 30);
+            }
+        } else {
+            const hueDiff = Math.min(Math.abs(th - ph), 360 - Math.abs(th - ph));
+            if (hueDiff < 50 && ps > 12) {
+                const hueSim = Math.cos((hueDiff * Math.PI) / 100); // 1 at 0deg, 0 at 50deg
+                const satSim = Math.max(0, 1 - Math.abs(ts - ps) / 100);
+                const litSim = Math.max(0, 1 - Math.abs(tl - pl) / 100);
+                sim = Math.max(0, hueSim * 0.7 + satSim * 0.15 + litSim * 0.15);
+            }
+        }
+
+        if (sim > 0.2) {
+            paletteScore += (pct * sim);
+            if (sim > maxSim) {
+                maxSim = sim;
+                bestColor = colorHex;
+                bestPct = pct;
+            }
+        }
+    }
+
+    // 2. Predominant category percentage
+    let predPct = 0;
+    for (const [catName, pct] of pic.predominant || []) {
+        if (targetCats.includes(catName)) {
+            predPct += pct;
+        }
+    }
+
+    // Fallback bestColor if palette didn't have high direct sim
+    if (!bestColor && Array.isArray(pic.colors) && pic.colors.length > 0) {
+        let closestDist = Infinity;
+        for (const [colorHex, pct] of pic.colors) {
+            const [pr, pg, pb] = hexToRgb(colorHex);
+            const [ph] = rgbToHsl(pr, pg, pb);
+            const hueDiff = Math.min(Math.abs(th - ph), 360 - Math.abs(th - ph));
+            if (hueDiff < closestDist) {
+                closestDist = hueDiff;
+                bestColor = colorHex;
+                bestPct = pct;
+            }
+        }
+    }
+
+    // Combine: 60% from exact palette weighted sum + 40% from predominant category match
+    const rawScore = (paletteScore * 0.6) + (predPct * 0.4);
+    const normalizedScore = Math.min(1.0, Math.max(0, rawScore / 100));
+
+    return {
+        score: Math.round(normalizedScore * 1000) / 1000,
+        bestColor: bestColor || (pic.colors?.[0]?.[0] ?? ""),
+        bestPct: bestPct || (pic.colors?.[0]?.[1] ?? 0),
+    };
+}
 
 async function searchByColor(req, res) {
     try {
@@ -254,8 +353,6 @@ async function searchByColor(req, res) {
 
         const page = Math.max(1, parseInt(req.query.page, 10) || 1);
         const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
-
-        const targetRgb = hexToRgb(hex);
 
         const userId = req.user?.userId;
         let user;
@@ -279,35 +376,21 @@ async function searchByColor(req, res) {
 
         const allPosts = await igPostsRepository.getByUsernames(usernames);
 
-        // Score each image: weighted similarity = Σ(percentage * (1 - dist/maxDist))
         const scored = [];
+        const minThreshold = 0.02; // Require at least 2% matching color content
+
         for (const post of allPosts) {
             if (!Array.isArray(post.cloudinaryPics)) continue;
             for (const pic of post.cloudinaryPics) {
                 if (!Array.isArray(pic.colors) || pic.colors.length === 0) continue;
 
-                let score = 0;
-                let bestColor = "";
-                let bestPct = 0;
-                let bestSim = 0;
-
-                for (const [colorHex, pct] of pic.colors) {
-                    const picRgb = hexToRgb(colorHex);
-                    const dist = colorDistance(targetRgb, picRgb);
-                    const similarity = 1 - dist / MAX_DISTANCE;
-                    score += (pct / 100) * similarity;
-
-                    if (similarity > bestSim) {
-                        bestSim = similarity;
-                        bestColor = colorHex;
-                        bestPct = pct;
-                    }
-                }
+                const { score, bestColor, bestPct } = computeImageColorScore(pic, hex);
+                if (score < minThreshold) continue;
 
                 scored.push({
                     public_id: pic.public_id,
                     secure_url: pic.secure_url,
-                    score: Math.round(score * 1000) / 1000,
+                    score,
                     matchedColor: bestColor,
                     matchedPercentage: bestPct,
                     postUrl: post.url,
