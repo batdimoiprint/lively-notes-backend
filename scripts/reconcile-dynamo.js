@@ -112,6 +112,12 @@ const normalizers = {
     ownerUsername: d.ownerUsername ?? undefined,
     likesCount: d.likesCount ?? null,
     caption: d.caption ?? null,
+    cloudinaryPics: (d.cloudinaryPics || []).map((p) => ({
+      public_id: p.public_id,
+      secure_url: p.secure_url,
+      colors: p.colors || [],
+      predominant: p.predominant || [],
+    })),
   }),
   user: (d) => ({
     _id: String(d._id),

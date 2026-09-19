@@ -50,6 +50,7 @@ const uploadScrappedPictures = async (req, res) => {
   try {
     const result = await cloudinary.uploader.upload(req.image, {
       folder: req.folder,
+      colors: true,
     });
 
     console.log(result.secure_url + result.public_id);

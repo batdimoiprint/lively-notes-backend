@@ -49,6 +49,39 @@ const igusername_controller = require('../controller/igusername.controller');
  *       500:
  *         description: Internal server error
  */
+/**
+ * @swagger
+ * /api/igpost/search-by-color:
+ *   get:
+ *     tags:
+ *       - IG Posts
+ *     summary: Search images by color similarity
+ *     description: Returns images ranked by how similar their color palette is to the provided hex color, paginated.
+ *     parameters:
+ *       - in: query
+ *         name: hex
+ *         required: true
+ *         schema:
+ *           type: string
+ *         example: "#ff0000"
+ *       - in: query
+ *         name: page
+ *         schema:
+ *           type: integer
+ *           default: 1
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           default: 20
+ *     responses:
+ *       200:
+ *         description: Color search results
+ *       400:
+ *         description: Invalid hex color
+ */
+router.get("/search-by-color", igpost_controller.searchByColor);
+
 router.post("/download", igpost_controller.downloadImages);
 
 router.get("/", igpost_controller.returnOneRandomPost)

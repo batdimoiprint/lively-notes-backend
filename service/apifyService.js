@@ -64,6 +64,8 @@ async function uploadPostToCloudinary(post) {
       return {
         public_id: result.public_id,
         secure_url: result.secure_url,
+        colors: result.colors || [],
+        predominant: result.predominant?.cloudinary || [],
       };
     }),
   );
