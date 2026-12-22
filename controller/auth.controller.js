@@ -34,8 +34,6 @@ async function login(req, res) {
         res.status(200).json({ message: "Success" });
 
         if (process.env.NODE_ENV === "development") {
-          console.log("Access Token:", accessToken);
-          console.log("Refresh Token:", refreshToken);
         }
       }
     }
