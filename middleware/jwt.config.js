@@ -7,8 +7,12 @@ const {
 } = require("./cookie.config.js");
 let accessTokenExpiry = "7d";
 
-const JWT_ACCESS_SECRET = process.env.ACCESS_TOKEN_SECRET || "t9S9hHWLz04ezC1n5vcNU1bGpmnY3Ksya9mBd6GHqmMR6SecYfHEW9sec8yUXOa+JMEdnZEJceol1xR3aG5Y+g==";
-const JWT_REFRESH_SECRET = process.env.REFRESH_TOKEN_SECRET || "SZ99gNxika5v1kqjTXmfEnbtEXcy4EkQkJMGhSh53nKKVW0hQVegNuKA0epIWPslDGg2v+YAm104hupEFz8TBQ==";
+const JWT_ACCESS_SECRET = process.env.ACCESS_TOKEN_SECRET;
+const JWT_REFRESH_SECRET = process.env.REFRESH_TOKEN_SECRET;
+
+if (!JWT_ACCESS_SECRET || !JWT_REFRESH_SECRET) {
+  throw new Error("ACCESS_TOKEN_SECRET and REFRESH_TOKEN_SECRET must be set");
+}
 
 function generateAccessToken(payload) {
   return jwt.sign(payload, JWT_ACCESS_SECRET, {
@@ -80,11 +84,9 @@ async function refreshJWT(req, res) {
     // Refresh Access Token
     const newAccessToken = generateAccessToken({ userId: user.userId });
     res.cookie("access_token", newAccessToken, getAccessTokenCookieOptions());
-    console.log("New Access Token " + newAccessToken);
     // Refresh Refresh Token
     const newRefreshToken = generateRefreshToken({ userId: user.userId });
     res.cookie("refresh_token", newRefreshToken, getRefreshTokenCookieOptions());
-    console.log("New Access Token " + newRefreshToken);
     res.status(200).json({ message: "Token Refreshed" });
   } catch (error) {
     res.status(403).json({ message: "Invalid Refresh Token" });
