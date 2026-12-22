@@ -32,9 +32,6 @@ async function login(req, res) {
         res.cookie("refresh_token", refreshToken, getRefreshTokenCookieOptions());
 
         res.status(200).json({ message: "Success" });
-
-        if (process.env.NODE_ENV === "development") {
-        }
       }
     }
   } catch (error) {
