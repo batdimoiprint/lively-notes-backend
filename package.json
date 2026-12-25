@@ -6,13 +6,18 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
-    "lambda:create": "bash scripts/create-lambda.sh"
+    "db:start": "docker start lively-ddb-local || docker run -d --name lively-ddb-local -u root -p 127.0.0.1:8010:8000 -v lively-ddb-local:/data amazon/dynamodb-local -jar DynamoDBLocal.jar -dbPath /data",
+    "db:sample": "node --env-file=.env.sample scripts/local-db.js seed",
+    "db:review": "node --env-file=.env.review scripts/local-db.js copy",
+    "dev:sample": "env -u AWS_PROFILE ENV_FILE=.env.sample node --watch server.js",
+    "dev:review": "env -u AWS_PROFILE ENV_FILE=.env.review node --watch server.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1079.0",
+    "@aws-sdk/client-s3": "3.1079.0",
     "@aws-sdk/client-ssm": "^3.1194.0",
     "@aws-sdk/lib-dynamodb": "^3.1079.0",
     "apify-client": "^2.23.3",
@@ -35,7 +40,8 @@
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-dist": "^5.32.6",
     "swagger-ui-express": "^5.0.1",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10"
