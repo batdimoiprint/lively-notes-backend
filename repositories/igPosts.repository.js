@@ -1,15 +1,16 @@
+const { QueryCommand: RawQueryCommand } = require("@aws-sdk/client-dynamodb");
 const {
   ScanCommand,
   QueryCommand,
+  GetCommand,
   BatchGetCommand,
   BatchWriteCommand,
 } = require("@aws-sdk/lib-dynamodb");
-const { docClient, TABLES, fetchAll } = require("../db/dynamo.js");
+const { client, docClient, TABLES, fetchAll } = require("../db/dynamo.js");
 const {
   newId,
   updateExisting,
   fromDynamoItem,
-  fromDynamoItems,
   toIso,
   chunk,
 } = require("./repository.util.js");
@@ -27,13 +28,93 @@ function ownerQuery(username) {
   };
 }
 
-async function getByUsername(username) {
-  return fromDynamoItems(await fetchAll(QueryCommand, ownerQuery(username)));
+// A post holds about 6KB of picture data, so this picks one by its key and
+// reads only that post. Resolves to null when the accounts have no posts.
+async function getRandomByUsernames(usernames) {
+  const keys = await Promise.all(
+    usernames.map((username) => {
+      const query = ownerQuery(username);
+      return fetchAll(QueryCommand, {
+        ...query,
+        ProjectionExpression: "#url",
+        ExpressionAttributeNames: { ...query.ExpressionAttributeNames, "#url": "url" },
+      });
+    })
+  );
+  const urls = keys.flat();
+  if (urls.length === 0) return null;
+  const { url } = urls[Math.floor(Math.random() * urls.length)];
+  const { Item } = await docClient.send(
+    new GetCommand({ TableName: TABLES.igPosts, Key: { url } })
+  );
+  return fromDynamoItem(Item);
 }
 
-async function getByUsernames(usernames) {
-  const results = await Promise.all(usernames.map(getByUsername));
-  return results.flat();
+const PICTURES_KEPT_MS = 10 * 60 * 1000;
+const INDEX_DELAY_MS = 10 * 1000;
+const picturesByUsername = new Map();
+let lastInsertAt = 0;
+
+// [["#7A4B2A", 34], ...] in DynamoDB's own notation. Leaves out anything else.
+function readShares(attribute) {
+  return (attribute?.L ?? [])
+    .filter(({ L: pair }) => pair?.[0]?.S && pair[1]?.N)
+    .map(({ L: [name, share] }) => [name.S, Number(share.N)]);
+}
+
+// Goes around the document client, which takes more than half of the time that
+// reading thousands of pictures costs.
+async function loadPictures(username) {
+  const { ExpressionAttributeValues, ...query } = ownerQuery(username);
+  const pictures = [];
+  let ExclusiveStartKey;
+  do {
+    const page = await client.send(
+      new RawQueryCommand({
+        ...query,
+        ExpressionAttributeValues: { ":owner": { S: username } },
+        ProjectionExpression: "#owner, #url, caption, cloudinaryPics",
+        ExpressionAttributeNames: { ...query.ExpressionAttributeNames, "#url": "url" },
+        ExclusiveStartKey,
+      })
+    );
+    for (const post of page.Items) {
+      for (const { M: picture = {} } of post.cloudinaryPics?.L ?? []) {
+        pictures.push({
+          public_id: picture.public_id?.S,
+          secure_url: picture.secure_url?.S,
+          colors: readShares(picture.colors),
+          predominant: readShares(picture.predominant),
+          postUrl: post.url.S,
+          ownerUsername: post.ownerUsername.S,
+          caption: post.caption?.S ?? "",
+        });
+      }
+    }
+    ExclusiveStartKey = page.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return pictures;
+}
+
+async function getPicturesByUsername(username) {
+  const kept = picturesByUsername.get(username);
+  if (kept && Date.now() - kept.readAt < PICTURES_KEPT_MS) return kept.pictures;
+
+  const readAt = Date.now();
+  const pictures = await loadPictures(username);
+  // The index shows a new post a moment after it is stored, so a read from
+  // around that time may lack it and is not kept.
+  if (readAt - lastInsertAt > INDEX_DELAY_MS) {
+    picturesByUsername.set(username, { pictures, readAt });
+  }
+  return pictures;
+}
+
+// Every picture of these accounts with its colors. Each page and each color of
+// a search needs all of them, so a warm function keeps them for ten minutes.
+// Posts that another instance stores in that time show up afterwards.
+async function getPicturesByUsernames(usernames) {
+  return (await Promise.all(usernames.map(getPicturesByUsername))).flat();
 }
 
 async function getNewestByUsername(username) {
@@ -119,12 +200,17 @@ async function insertPosts(posts) {
 
   const now = toIso(new Date());
   const items = posts.map((post) => ({ id: newId(), createdAt: now, ...post }));
-  for (const batch of chunk(items, 25)) {
-    await sendBatch(
-      BatchWriteCommand,
-      { [TABLES.igPosts]: batch.map((Item) => ({ PutRequest: { Item } })) },
-      "UnprocessedItems"
-    );
+  try {
+    for (const batch of chunk(items, 25)) {
+      await sendBatch(
+        BatchWriteCommand,
+        { [TABLES.igPosts]: batch.map((Item) => ({ PutRequest: { Item } })) },
+        "UnprocessedItems"
+      );
+    }
+  } finally {
+    lastInsertAt = Date.now();
+    picturesByUsername.clear();
   }
 
   return { insertedCount: items.length };
@@ -144,8 +230,8 @@ async function updateLikesCounts(posts) {
 }
 
 module.exports = {
-  getByUsername,
-  getByUsernames,
+  getRandomByUsernames,
+  getPicturesByUsernames,
   getNewestByUsername,
   getById,
   getExistingUrls,

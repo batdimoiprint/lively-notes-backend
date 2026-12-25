@@ -24,13 +24,12 @@ async function returnOneRandomPost(req, res) {
             return res.status(404).json({ message: "No ig usernames configured" });
         }
 
-        const data = await igPostsRepository.getByUsernames(usernames);
+        const randomPost = await igPostsRepository.getRandomByUsernames(usernames);
 
-        if (data.length === 0) {
+        if (!randomPost) {
             return res.status(404).json({ message: "No posts found for saved ig usernames" });
         }
 
-        const randomPost = data[Math.floor(Math.random() * data.length)];
         return res.status(200).json(randomPost);
     } catch (error) {
         console.log(error);
@@ -61,16 +60,9 @@ async function getIdolPosts(req, res) {
         }
 
         const postsByUsername = await Promise.all(
-            usernames.map(async (username) => {
-                const posts = await igPostsRepository.getByUsername(username);
-
-                if (posts.length === 0) {
-                    return null;
-                }
-
-                const randomPost = posts[Math.floor(Math.random() * posts.length)];
-                return randomPost;
-            }),
+            usernames.map((username) =>
+                igPostsRepository.getRandomByUsernames([username]),
+            ),
         );
 
         const idolPosts = postsByUsername.filter(Boolean);
@@ -130,13 +122,12 @@ async function getRandomPostByUsername(req, res) {
             return res.status(400).json({ message: "Username required" });
         }
 
-        const posts = await igPostsRepository.getByUsername(username);
+        const randomPost = await igPostsRepository.getRandomByUsernames([username]);
 
-        if (posts.length === 0) {
+        if (!randomPost) {
             return res.status(404).json({ message: "No posts found for this username" });
         }
 
-        const randomPost = posts[Math.floor(Math.random() * posts.length)];
         return res.status(200).json(randomPost);
     } catch (error) {
         console.log(error);
@@ -240,11 +231,19 @@ function getPredominantCategories(h, s, l) {
     return [];
 }
 
-function computeImageColorScore(pic, targetHex) {
-    const [tr, tg, tb] = hexToRgb(targetHex);
-    const [th, ts, tl] = rgbToHsl(tr, tg, tb);
-    const targetIsAchromatic = ts < 15 || tl < 12 || tl > 88;
-    const targetCats = getPredominantCategories(th, ts, tl);
+function readTarget(hex) {
+    const [h, s, l] = rgbToHsl(...hexToRgb(hex));
+    return {
+        h, s, l,
+        isAchromatic: s < 15 || l < 12 || l > 88,
+        categories: getPredominantCategories(h, s, l),
+    };
+}
+
+function computeImageColorScore(pic, target) {
+    const { h: th, s: ts, l: tl, isAchromatic: targetIsAchromatic, categories: targetCats } = target;
+    // Stays with the picture, which the repository keeps between searches.
+    pic.palette ??= pic.colors.map(([hex, pct]) => [hex, pct, ...rgbToHsl(...hexToRgb(hex))]);
 
     let paletteScore = 0;
     let bestColor = "";
@@ -252,10 +251,7 @@ function computeImageColorScore(pic, targetHex) {
     let maxSim = 0;
 
     // 1. Exact color palette matching
-    for (const [colorHex, pct] of pic.colors || []) {
-        const [pr, pg, pb] = hexToRgb(colorHex);
-        const [ph, ps, pl] = rgbToHsl(pr, pg, pb);
-
+    for (const [colorHex, pct, ph, ps, pl] of pic.palette) {
         let sim = 0;
         if (targetIsAchromatic) {
             if (tl < 15 && pl < 25) {
@@ -287,18 +283,16 @@ function computeImageColorScore(pic, targetHex) {
 
     // 2. Predominant category percentage
     let predPct = 0;
-    for (const [catName, pct] of pic.predominant || []) {
+    for (const [catName, pct] of pic.predominant) {
         if (targetCats.includes(catName)) {
             predPct += pct;
         }
     }
 
     // Fallback bestColor if palette didn't have high direct sim
-    if (!bestColor && Array.isArray(pic.colors) && pic.colors.length > 0) {
+    if (!bestColor) {
         let closestDist = Infinity;
-        for (const [colorHex, pct] of pic.colors) {
-            const [pr, pg, pb] = hexToRgb(colorHex);
-            const [ph] = rgbToHsl(pr, pg, pb);
+        for (const [colorHex, pct, ph] of pic.palette) {
             const hueDiff = Math.min(Math.abs(th - ph), 360 - Math.abs(th - ph));
             if (hueDiff < closestDist) {
                 closestDist = hueDiff;
@@ -349,30 +343,28 @@ async function searchByColor(req, res) {
             return res.status(200).json({ images: [], total: 0, page, totalPages: 0 });
         }
 
-        const allPosts = await igPostsRepository.getByUsernames(usernames);
+        const pictures = await igPostsRepository.getPicturesByUsernames(usernames);
 
+        const target = readTarget(hex);
         const scored = [];
         const minThreshold = 0.02; // Require at least 2% matching color content
 
-        for (const post of allPosts) {
-            if (!Array.isArray(post.cloudinaryPics)) continue;
-            for (const pic of post.cloudinaryPics) {
-                if (!Array.isArray(pic.colors) || pic.colors.length === 0) continue;
+        for (const pic of pictures) {
+            if (pic.colors.length === 0) continue;
 
-                const { score, bestColor, bestPct } = computeImageColorScore(pic, hex);
-                if (score < minThreshold) continue;
+            const { score, bestColor, bestPct } = computeImageColorScore(pic, target);
+            if (score < minThreshold) continue;
 
-                scored.push({
-                    public_id: pic.public_id,
-                    secure_url: pic.secure_url,
-                    score,
-                    matchedColor: bestColor,
-                    matchedPercentage: bestPct,
-                    postUrl: post.url,
-                    ownerUsername: post.ownerUsername,
-                    caption: post.caption || "",
-                });
-            }
+            scored.push({
+                public_id: pic.public_id,
+                secure_url: pic.secure_url,
+                score,
+                matchedColor: bestColor,
+                matchedPercentage: bestPct,
+                postUrl: pic.postUrl,
+                ownerUsername: pic.ownerUsername,
+                caption: pic.caption,
+            });
         }
 
         scored.sort((a, b) => b.score - a.score);

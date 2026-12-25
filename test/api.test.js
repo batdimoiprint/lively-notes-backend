@@ -12,7 +12,7 @@ const { WebSocket } = require("ws");
 const { ScanCommand, UpdateCommand } = require("@aws-sdk/lib-dynamodb");
 
 const { seed } = require("../scripts/local-db.js");
-const { docClient, TABLES } = require("../db/dynamo.js");
+const { client, docClient, TABLES } = require("../db/dynamo.js");
 const { attachLocalSocket } = require("../realtime/local-socket.js");
 const { generateAccessToken, generateSocketTicket } = require("../middleware/jwt.config.js");
 const igPosts = require("../repositories/igPosts.repository.js");
@@ -390,6 +390,67 @@ test("the newest Instagram post is the one published last", async () => {
 
   await igPosts.insertPosts(mapActorItems([post("4", undefined)]));
   assert.equal((await igPosts.getNewestByUsername("newest")).postID, "4");
+});
+
+test("color search ranks every picture, page by page, and sees new posts", async (t) => {
+  const search = async (query) => (await call("GET", `/api/igpost/search-by-color?${query}`)).data;
+  const first = await search("hex=2E6F95&limit=5");
+  assert.equal(first.images.length, 5);
+  assert.equal(first.totalPages, Math.ceil(first.total / 5));
+  assert.equal(first.images[0].matchedColor, "#2E6F95");
+
+  const all = (await search("hex=2E6F95&limit=50")).images;
+  assert.equal(all.length, first.total);
+  assert.deepEqual(all.slice(0, 5), first.images);
+  assert.deepEqual((await search("hex=2E6F95&limit=5&page=2")).images, all.slice(5, 10));
+  assert.ok(all.every(({ score }, i) => i === 0 || score <= all[i - 1].score));
+
+  // Pictures read right after another test stored posts are not kept.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_000 });
+  await search("hex=2E6F95");
+  const reads = t.mock.method(client, "send");
+  await search("hex=7A4B2A");
+  assert.equal(reads.mock.callCount(), 0, "the second search uses the pictures in memory");
+
+  const picture = { public_id: "blue", secure_url: "https://x/blue.jpg" };
+  await igPosts.insertPosts([
+    {
+      url: "https://x/blue",
+      ownerUsername: "sample.studio",
+      cloudinaryPics: [
+        { ...picture, colors: [["#2E6F95", 100]], predominant: [["blue", 100]] },
+        { ...picture, colors: [], predominant: [] },
+        { ...picture, colors: [null, ["#2E6F95"]], predominant: ["blue"] },
+        "blue",
+      ],
+    },
+  ]);
+  const { images, total } = await search("hex=2E6F95&limit=5");
+  assert.ok(reads.mock.callCount() > 0);
+  assert.equal(total, first.total + 1);
+  assert.deepEqual(images[0], {
+    ...picture,
+    score: 1,
+    matchedColor: "#2E6F95",
+    matchedPercentage: 100,
+    postUrl: "https://x/blue",
+    ownerUsername: "sample.studio",
+    caption: "",
+  });
+});
+
+test("a random post is a whole post of the chosen account", async () => {
+  const { status, data } = await call("GET", "/api/igpost/random-post/sample.garden");
+  assert.equal(status, 200);
+  assert.equal(data.ownerUsername, "sample.garden");
+  assert.ok(data._id && data.url && data.caption && data.cloudinaryPics.length > 0);
+
+  const one = await call("GET", "/api/igpost");
+  assert.match(one.data.ownerUsername, /^sample\./);
+  const each = await call("GET", "/api/igpost/idol-posts");
+  assert.deepEqual(each.data.map((post) => post.ownerUsername).sort(), ["sample.garden", "sample.studio"]);
+
+  assert.equal((await call("GET", "/api/igpost/random-post/nobody")).status, 404);
 });
 
 test("on AWS, changes are posted to every socket that API Gateway holds", async (t) => {

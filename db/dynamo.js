@@ -42,4 +42,4 @@ async function fetchAll(Command, params) {
   return items;
 }
 
-module.exports = { docClient, TABLES, fetchAll };
+module.exports = { client, docClient, TABLES, fetchAll };
