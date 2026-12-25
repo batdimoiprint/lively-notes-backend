@@ -30,7 +30,8 @@ app.use(cloudinaryRouter);
 
 registerErrorHandlers(app);
 
-const serverlessHandler = serverless(app);
+// Only listed types survive as bytes. Anything else is sent as text.
+const serverlessHandler = serverless(app, { binary: ["image/*", "application/zip"] });
 
 const handler = async (event, context) => {
   // EventBridge cron trigger for Instagram refresh

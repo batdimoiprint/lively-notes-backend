@@ -24,6 +24,7 @@ app.use(soundRouter);
 
 registerErrorHandlers(app);
 
-const handler = serverless(app);
+// Only listed types survive as bytes. Anything else is sent as text.
+const handler = serverless(app, { binary: ["audio/*"] });
 
 module.exports = { app, handler };
