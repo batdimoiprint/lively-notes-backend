@@ -40,22 +40,6 @@ async function login(req, res) {
   }
 }
 
-async function register(req, res) {
-  try {
-    if (!req) {
-      throw new Error("No Request");
-    }
-    const passkey = req.body.code;
-    const hashedPasskey = await bcrypt.hash(passkey, 12);
-    await userRepository.create({ code: hashedPasskey });
-
-    res.status(201).send();
-  } catch (error) {
-    console.log(error);
-    throw error;
-  }
-}
-
 async function getMe(req, res) {
   try {
     res.status(200).json({ userId: req.user.userId });
@@ -65,4 +49,4 @@ async function getMe(req, res) {
   }
 }
 
-module.exports = { register, login, getMe };
+module.exports = { login, getMe };

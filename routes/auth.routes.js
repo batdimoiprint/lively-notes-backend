@@ -45,34 +45,6 @@ router.post("/login", authController.login);
 
 /**
  * @swagger
- * /api/auth/register:
- *   post:
- *     tags:
- *       - Auth
- *     summary: Register a new user
- *     description: Register a new user with a passcode.
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - code
- *             properties:
- *               code:
- *                 type: string
- *                 example: "123456"
- *     responses:
- *       201:
- *         description: Registration successful
- *       400:
- *         description: Invalid input
- */
-router.post("/register", authController.register);
-
-/**
- * @swagger
  * /api/auth/me:
  *   get:
  *     tags:
