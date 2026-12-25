@@ -64,6 +64,10 @@ const registerRoutes = (app) => {
   // Push Notification Routes
   const pushRouter = require("./push.routes.js");
   app.use(["/api/push", "/push"], authJWT, pushRouter);
+
+  // Memory Vault Routes
+  const vaultRouter = require("./vault.routes.js");
+  app.use(["/api/vault", "/vault"], authJWT, vaultRouter);
 };
 
 module.exports = registerRoutes;
