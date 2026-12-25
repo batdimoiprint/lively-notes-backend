@@ -76,8 +76,14 @@ The deployed functions use the entries in `lambda/*.mjs`. Each one reads the sec
 * Function settings: handler `lambda/<name>.handler`, variable `SSM_SECRETS_PATH=/lively-notes/prod`. The role needs `ssm:GetParametersByPath` on that path.
 * After changing a value in SSM, update the function configuration or redeploy. Running instances keep the old value.
 
+# Deployment package
+
+`npm run build:lambda` bundles each entry in `lambda/` into one file and writes the package to `dist/`. A cold function then reads one file instead of several hundred. `deploy.yml` runs it on every push to `master`. `bcrypt` is copied as a package, because it loads a compiled binary; list other packages like it in `scripts/build-lambda.mjs`. The tests run the source, so `npm run check:lambda` then loads each bundled function once, and the deployment stops if one fails.
+
 # Scripts
 
+* `scripts/build-lambda.mjs` — builds the deployment package (`npm run build:lambda`)
+* `scripts/check-lambda.mjs` — loads each function of that package once (`npm run check:lambda`)
 * `scripts/aws-setup.sh` — run with admin AWS credentials before merging; creates the WebSocket API with its function and connection table, the EDEN table, the vault and EDEN routes, and the permissions for them
 * `scripts/local-db.js` — fills DynamoDB Local (`npm run db:sample`, `npm run db:review`)
 * `scripts/import-eden.js <file>` — stores EDEN notebook entries from a JSON file

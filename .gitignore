@@ -6,6 +6,7 @@ vault/
 .aider*
 # Deployment artifact (contains secrets, built by CI)
 function.zip
+dist/
 
 # Local review copy of live data, and generated fixtures
 .env.review

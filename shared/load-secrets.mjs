@@ -1,6 +1,6 @@
 import { SSMClient, paginateGetParametersByPath } from "@aws-sdk/client-ssm";
 
-const REQUIRED = [
+export const REQUIRED = [
   "ACCESS_TOKEN_SECRET",
   "REFRESH_TOKEN_SECRET",
   "APIFY_PAT",

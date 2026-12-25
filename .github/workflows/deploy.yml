@@ -22,21 +22,16 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install --omit=dev
+        run: npm ci
+
+      - name: Bundle the functions
+        run: npm run build:lambda
+
+      - name: Load each function once
+        run: npm run check:lambda
 
       - name: Zip package
-        run: |
-          zip -r function.zip . \
-            -x "*.git*" \
-            -x "*.github*" \
-            -x "*.env*" \
-            -x "*.zip" \
-            -x "vault/*" \
-            -x "scratch/*" \
-            -x "node_modules/.pnpm/*" \
-            -x "node_modules/.ignored/*" \
-            -x "*.map" \
-            -x "*.md"
+        run: cd dist && zip -qr ../function.zip .
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4

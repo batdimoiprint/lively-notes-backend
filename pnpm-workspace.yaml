@@ -1,6 +1,7 @@
 allowBuilds:
   '@scarf/scarf': true
   bcrypt: true
+  esbuild: false
 minimumReleaseAgeExclude:
   - '@aws-sdk/client-dynamodb@3.1079.0'
   - '@aws-sdk/core@3.974.27'

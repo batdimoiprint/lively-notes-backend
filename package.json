@@ -11,6 +11,8 @@
     "db:review": "node --env-file=.env.review scripts/local-db.js copy",
     "dev:sample": "env -u AWS_PROFILE ENV_FILE=.env.sample node --watch server.js",
     "dev:review": "env -u AWS_PROFILE ENV_FILE=.env.review node --watch server.js",
+    "build:lambda": "node scripts/build-lambda.mjs",
+    "check:lambda": "env -u AWS_PROFILE node scripts/check-lambda.mjs",
     "test": "env -u AWS_PROFILE ENV_FILE=.env.sample AWS_ACCESS_KEY_ID=test node --test"
   },
   "keywords": [],
@@ -46,6 +48,7 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
-    "@types/jsonwebtoken": "^9.0.10"
+    "@types/jsonwebtoken": "^9.0.10",
+    "esbuild": "0.27.7"
   }
 }
