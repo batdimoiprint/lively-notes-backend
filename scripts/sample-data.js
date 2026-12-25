@@ -140,26 +140,22 @@ function build({ newId, passkeyHash }) {
     [["red", 45], ["white", 30]],
     [["blue", 55], ["cyan", 20]],
   ];
-  const igPosts = Array.from({ length: 12 }, (_, i) => {
-    const publicId = pictures[i % pictures.length];
-    return {
-      url: `https://www.instagram.com/p/sample${i}/`,
-      id: newId(),
-      postID: 1000 + i,
-      caption: `Sample caption ${i + 1}`,
-      likesCount: 1200 + i * 137,
-      ownerUsername: i % 2 ? "sample.studio" : "sample.garden",
-      createdAt: iso(i),
-      cloudinaryPics: [
-        {
-          public_id: publicId,
-          secure_url: `https://res.cloudinary.com/demo/image/upload/${publicId}.jpg`,
-          colors: palettes[i % palettes.length],
-          predominant: names[i % names.length],
-        },
-      ],
-    };
+  const picture = (i) => ({
+    public_id: pictures[i % pictures.length],
+    secure_url: `https://res.cloudinary.com/demo/image/upload/${pictures[i % pictures.length]}.jpg`,
+    colors: palettes[i % palettes.length],
+    predominant: names[i % names.length],
   });
+  const igPosts = Array.from({ length: 12 }, (_, i) => ({
+    url: `https://www.instagram.com/p/sample${i}/`,
+    id: newId(),
+    postID: 1000 + i,
+    caption: `Sample caption ${i + 1}`,
+    likesCount: 1200 + i * 137,
+    ownerUsername: i % 2 ? "sample.studio" : "sample.garden",
+    createdAt: iso(i),
+    cloudinaryPics: Array.from({ length: 1 + (i % 3) }, (_, n) => picture(i + n)),
+  }));
 
   return {
     tables: {
@@ -180,7 +176,16 @@ function build({ newId, passkeyHash }) {
           backgroundColor: "#0b0f12",
         },
       ],
-      user: [{ id: newId(), code: passkeyHash, igUsernames: ["sample.studio", "sample.garden"] }],
+      user: [
+        {
+          id: newId(),
+          code: passkeyHash,
+          igUsernames: [
+            { autoIncrement: 1, igUsername: "sample.studio" },
+            { autoIncrement: 2, igUsername: "sample.garden" },
+          ],
+        },
+      ],
     },
     calendarNotes,
     vault: {
