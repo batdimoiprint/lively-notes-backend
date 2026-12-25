@@ -13,9 +13,10 @@ const {
   fromDynamoItems,
 } = require("./repository.util.js");
 
-// Notes missing "order" sort first.
+// Notes missing "order" sort first. New notes share one order, newest on top.
 function byOrderAsc(a, b) {
-  return (a.order ?? -Infinity) - (b.order ?? -Infinity);
+  const byOrder = (a.order ?? -1) - (b.order ?? -1);
+  return byOrder || (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
 }
 
 async function getAll() {

@@ -166,6 +166,18 @@ test("sending a new note twice stores it once", async () => {
   await assertCountsMatch();
 });
 
+test("the newest note comes first until notes are put in order", async () => {
+  const older = await createNote({ title: "older" });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const newer = await createNote({ title: "newer" });
+  const ids = async () => (await call("GET", "/api/notes")).data.map((note) => note._id);
+  assert.deepEqual((await ids()).slice(0, 2), [newer._id, older._id]);
+
+  const orderedIds = [older._id, newer._id];
+  await call("PATCH", "/api/notes/reorder", { orderedIds });
+  assert.deepEqual((await ids()).filter((id) => orderedIds.includes(id)), orderedIds);
+});
+
 test("notes reject bad input", async () => {
   assert.equal((await call("POST", "/api/notes", { title: " ", body: "" })).status, 400);
   assert.equal((await call("POST", "/api/notes", { title: 5 })).status, 400);
