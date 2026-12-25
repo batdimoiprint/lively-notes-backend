@@ -1,0 +1,420 @@
+// End-to-end checks against DynamoDB Local (npm run db:start). `npm test` uses
+// its own database there, separate from the sample and review data.
+const path = require("path");
+require("dotenv").config({ path: path.resolve(__dirname, "..", process.env.ENV_FILE), quiet: true });
+
+const assert = require("node:assert/strict");
+const { after, before, beforeEach, test } = require("node:test");
+const { randomUUID } = require("node:crypto");
+const { once } = require("node:events");
+const { WebSocket } = require("ws");
+const { ScanCommand, UpdateCommand } = require("@aws-sdk/lib-dynamodb");
+
+const { seed } = require("../scripts/local-db.js");
+const { docClient, TABLES } = require("../db/dynamo.js");
+const { attachLocalSocket } = require("../realtime/local-socket.js");
+const { generateAccessToken, generateSocketTicket } = require("../middleware/jwt.config.js");
+const pushService = require("../service/push.service.js");
+const calendarNotesService = require("../service/calendarNotes.service.js");
+const { deliverDueReminders } = require("../service/reminderDelivery.service.js");
+const app = require("../server.js");
+
+let server;
+let base;
+let token;
+
+async function call(method, url, body, headers = {}) {
+  const res = await fetch(base + url, {
+    method,
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...headers,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data = text;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    // Not every answer is JSON.
+  }
+  return { status: res.status, data, headers: res.headers };
+}
+
+async function createNote(fields = {}) {
+  const { status, data } = await call("POST", "/api/notes", { title: "t", body: "b", ...fields });
+  assert.equal(status, 201);
+  return data;
+}
+
+async function createSection(title = `Section ${randomUUID()}`) {
+  const { status, data } = await call("POST", "/api/sections", { title });
+  assert.equal(status, 201);
+  return data;
+}
+
+// Every section's counter must equal the notes that are really in it.
+async function assertCountsMatch() {
+  const [sections, notes] = await Promise.all([
+    call("GET", "/api/sections"),
+    call("GET", "/api/notes"),
+  ]);
+  for (const section of sections.data) {
+    assert.ok(section.title, `section ${section._id} has no title`);
+    const actual = notes.data.filter((n) => (n.sectionId || "default") === section._id).length;
+    assert.equal(section.noteCount, actual, `count of ${section._id}`);
+  }
+  const known = new Set(sections.data.map((s) => s._id));
+  assert.ok(notes.data.every((n) => known.has(n.sectionId || "default")), "orphaned note");
+}
+
+before(async () => {
+  await seed();
+  server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  attachLocalSocket(server);
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => server.close());
+
+beforeEach(async () => {
+  const { Items } = await docClient.send(new ScanCommand({ TableName: TABLES.user }));
+  token = generateAccessToken({ userId: Items[0].id });
+});
+
+test("private routes need a session", async () => {
+  token = null;
+  for (const url of [
+    "/api/notes",
+    "/api/notes/sync-status",
+    "/api/notes/search?q=sync-status",
+    "/api/todos",
+    "/api/sections",
+    "/api/calendar-notes",
+    "/api/job-applications",
+    "/api/igpost/usernames",
+    "/api/vault/files",
+  ]) {
+    assert.equal((await call("GET", url)).status, 403, url);
+  }
+  assert.equal((await call("POST", "/api/auth/ws-ticket")).status, 403);
+  assert.equal((await call("POST", "/api/auth/register", { code: "1" })).status, 404);
+});
+
+test("a token in the query string is not accepted", async () => {
+  const url = `/api/notes?token=${token}`;
+  token = null;
+  assert.equal((await call("GET", url)).status, 403);
+});
+
+test("only listed origins may call with cookies", async () => {
+  const other = await call("GET", "/api/wake", undefined, { Origin: "https://evil.example" });
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
+  const own = await call("GET", "/api/wake", undefined, { Origin: process.env.ORIGIN });
+  assert.equal(own.headers.get("access-control-allow-origin"), process.env.ORIGIN);
+});
+
+test("unknown routes answer 404 as JSON", async () => {
+  const { status, data } = await call("GET", "/api/nope");
+  assert.equal(status, 404);
+  assert.equal(data.error, "Route not found");
+});
+
+test("login is limited to five attempts, even in parallel", async () => {
+  token = null;
+  const login = (code) => call("POST", "/api/auth/login", { code });
+
+  assert.equal((await login({ $ne: null })).status, 400);
+  assert.equal((await login(undefined)).status, 400);
+  assert.equal((await login("123456")).status, 200);
+
+  const guesses = await Promise.all(Array.from({ length: 12 }, () => login("000000")));
+  assert.ok(guesses.filter((r) => r.status === 400).length <= 5);
+  assert.ok(guesses.filter((r) => r.status === 429).length >= 7);
+
+  const locked = await login("123456");
+  assert.equal(locked.status, 429);
+  const wait = Number(locked.headers.get("retry-after"));
+  assert.ok(wait > 0 && wait <= 15 * 60, `Retry-After ${wait}`);
+
+  // Pretend the window ended.
+  const { Items } = await docClient.send(new ScanCommand({ TableName: TABLES.user }));
+  await docClient.send(
+    new UpdateCommand({
+      TableName: TABLES.user,
+      Key: { id: Items[0].id },
+      UpdateExpression: "SET loginWindowEnd = :past",
+      ExpressionAttributeValues: { ":past": 1 },
+    })
+  );
+  const again = await login("123456");
+  assert.equal(again.status, 200);
+  const cookies = again.headers.getSetCookie();
+  assert.equal(cookies.length, 2);
+  assert.ok(cookies.every((c) => /HttpOnly/.test(c) && /Secure/.test(c) && /SameSite=Lax/.test(c)));
+});
+
+test("sending a new note twice stores it once", async () => {
+  const _id = randomUUID();
+  const first = await createNote({ _id, title: "once" });
+  const second = await createNote({ _id, title: "changed by a retry" });
+  assert.equal(first._id, _id);
+  assert.equal(second.title, "once");
+  await assertCountsMatch();
+});
+
+test("notes reject bad input", async () => {
+  assert.equal((await call("POST", "/api/notes", { title: " ", body: "" })).status, 400);
+  assert.equal((await call("POST", "/api/notes", { title: 5 })).status, 400);
+  assert.equal((await call("POST", "/api/notes", { _id: "x", title: "a" })).status, 400);
+  assert.equal((await call("DELETE", "/api/notes")).status, 400);
+  const note = await createNote();
+  assert.equal((await call("PATCH", "/api/notes", { _id: note._id })).status, 400);
+});
+
+test("a note for a deleted section lands in the default one", async () => {
+  const note = await createNote({ sectionId: "gone" });
+  assert.equal(note.sectionId, "default");
+  await assertCountsMatch();
+});
+
+test("a stale edit is refused and returns the stored note", async () => {
+  const note = await createNote();
+  const save = (fields) => call("PATCH", "/api/notes", { _id: note._id, ...fields });
+
+  const first = await save({ body: "from the phone", baseRevision: note.revision });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.revision, note.revision + 1);
+
+  const stale = await save({ body: "from the laptop", baseRevision: note.revision });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.data.note.body, "from the phone");
+  assert.equal(stale.data.note.revision, note.revision + 1);
+
+  // Clients that do not track revisions still overwrite, as before.
+  assert.equal((await save({ body: "from the island" })).status, 200);
+});
+
+test("the first edit of a note older than revisions is guarded too", async () => {
+  const note = await createNote();
+  await docClient.send(
+    new UpdateCommand({
+      TableName: TABLES.notes,
+      Key: { id: note._id },
+      UpdateExpression: "REMOVE revision",
+    })
+  );
+  const save = () => call("PATCH", "/api/notes", { _id: note._id, body: "x", baseRevision: 0 });
+  const results = await Promise.all([save(), save()]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+});
+
+test("changes to missing records answer 404 and announce nothing", async () => {
+  const before = (await call("GET", "/api/notes/sync-status")).data.lastEventTimestamp;
+  const _id = randomUUID();
+  const attempts = [
+    ["PATCH", "/api/notes", { _id, title: "x" }],
+    ["PATCH", "/api/notes/move-section", { noteId: _id, sectionId: "default" }],
+    ["DELETE", "/api/notes", { _id }],
+    ["PUT", "/api/todos", { _id, completed: true }],
+    ["DELETE", "/api/todos", { _id }],
+    ["PUT", "/api/sections", { _id: "missing", title: "x" }],
+    ["DELETE", "/api/sections", { _id: "missing" }],
+    ["PATCH", "/api/calendar-notes", { _id, title: "x" }],
+    ["DELETE", "/api/calendar-notes", { _id }],
+    ["PATCH", "/api/job-applications", { _id, company: "x" }],
+    ["DELETE", "/api/job-applications", { _id }],
+  ];
+  for (const [method, url, body] of attempts) {
+    assert.equal((await call(method, url, body)).status, 404, `${method} ${url}`);
+  }
+  const after = (await call("GET", "/api/notes/sync-status")).data.lastEventTimestamp;
+  assert.equal(after, before);
+  await assertCountsMatch();
+});
+
+test("section counters survive moves and deletes at the same time", async () => {
+  const a = await createSection();
+  const b = await createSection();
+  const notes = [];
+  for (let i = 0; i < 4; i++) notes.push(await createNote({ sectionId: a._id }));
+
+  const move = (note, sectionId) =>
+    call("PATCH", "/api/notes/move-section", { noteId: note._id, sectionId });
+  await Promise.all([
+    move(notes[0], b._id),
+    move(notes[0], b._id),
+    move(notes[1], b._id),
+    move(notes[1], "default"),
+    call("DELETE", "/api/notes", { _id: notes[2]._id }),
+    call("DELETE", "/api/notes", { _id: notes[2]._id }),
+  ]);
+  await assertCountsMatch();
+
+  assert.equal((await move(notes[3], "missing")).status, 404);
+  await assertCountsMatch();
+});
+
+test("deleting a section keeps its notes, even ones arriving meanwhile", async () => {
+  const section = await createSection();
+  for (let i = 0; i < 3; i++) await createNote({ sectionId: section._id });
+
+  const [removed] = await Promise.all([
+    call("DELETE", "/api/sections", { _id: section._id }),
+    createNote({ sectionId: section._id }),
+    createNote({ sectionId: section._id }),
+  ]);
+  assert.equal(removed.status, 200);
+  await assertCountsMatch();
+});
+
+test("new sections go last and names are unique", async () => {
+  const { data: sections } = await call("GET", "/api/sections");
+  const last = Math.max(...sections.map((s) => s.order));
+  const title = `Unique ${randomUUID()}`;
+  assert.equal((await createSection(title)).order, last + 1);
+  assert.equal((await call("POST", "/api/sections", { title })).status, 409);
+});
+
+test("sending a new todo twice stores it once", async () => {
+  const _id = randomUUID();
+  await call("POST", "/api/todos", { _id, text: "once" });
+  assert.equal((await call("POST", "/api/todos", { _id, text: "twice" })).data.text, "once");
+  const { data: todos } = await call("GET", "/api/todos");
+  assert.equal(todos.filter((t) => t._id === _id).length, 1);
+
+  assert.equal((await call("PUT", "/api/todos", { _id, completed: "yes" })).status, 400);
+  assert.equal((await call("PUT", "/api/todos", { _id })).status, 400);
+  assert.equal((await call("PUT", "/api/todos", { _id, completed: true })).status, 200);
+});
+
+test("two edits to one job at the same time both stick", async () => {
+  const { data: job } = await call("POST", "/api/job-applications", {
+    company: "A",
+    position: "B",
+    dateApplied: "2026-12-01",
+  });
+  await Promise.all([
+    call("PATCH", "/api/job-applications", { _id: job._id, company: "New company" }),
+    call("PATCH", "/api/job-applications", { _id: job._id, position: "New position" }),
+  ]);
+  const { data: jobs } = await call("GET", "/api/job-applications");
+  const saved = jobs.find((j) => j._id === job._id);
+  assert.equal(saved.company, "New company");
+  assert.equal(saved.position, "New position");
+});
+
+test("impossible dates are refused", async () => {
+  const calendar = { title: "x", date: "2026-02-31" };
+  assert.equal((await call("POST", "/api/calendar-notes", calendar)).status, 400);
+  const job = { company: "A", position: "B", dateApplied: "2026-02-31" };
+  assert.equal((await call("POST", "/api/job-applications", job)).status, 400);
+});
+
+test("long notes fit, and form posts are not parsed", async () => {
+  await createNote({ body: "é".repeat(100_000) });
+  assert.equal((await call("POST", "/api/notes", { title: "x", body: "y".repeat(500_000) })).status, 413);
+
+  const res = await fetch(`${base}/api/todos`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: "text=forged",
+  });
+  assert.equal(res.status, 400);
+});
+
+test("changes reach every open socket", async () => {
+  const { data } = await call("POST", "/api/auth/ws-ticket");
+  assert.equal(data.url, null);
+  const socketUrl = base.replace("http", "ws") + "/ws";
+  const open = async (ticket) => {
+    const socket = new WebSocket(`${socketUrl}?ticket=${ticket}`);
+    await once(socket, "open");
+    return socket;
+  };
+  const sockets = await Promise.all([open(data.ticket), open(data.ticket)]);
+  const next = sockets.map((socket) => once(socket, "message"));
+
+  const _id = randomUUID();
+  await call("POST", "/api/todos", { _id, text: "seen everywhere" });
+  for (const [message] of await Promise.all(next)) {
+    const { timestamp, ...event } = JSON.parse(message);
+    assert.deepEqual(event, { type: "sync", domain: "todos", action: "create", id: _id });
+    assert.ok(Math.abs(Date.now() - timestamp) < 5000);
+  }
+
+  const pong = once(sockets[0], "message");
+  sockets[0].send('{"action":"ping"}');
+  assert.deepEqual(JSON.parse((await pong)[0]), { type: "pong" });
+  for (const socket of sockets) socket.close();
+});
+
+test("tickets and access tokens are not interchangeable", async () => {
+  const refused = async (query) => {
+    const socket = new WebSocket(`${base.replace("http", "ws")}/ws${query}`);
+    const [error] = await once(socket, "error");
+    assert.match(error.message, /401/);
+  };
+  await refused("");
+  await refused("?ticket=garbage");
+  await refused(`?ticket=${token}`);
+
+  token = generateSocketTicket("someone");
+  assert.equal((await call("GET", "/api/notes")).status, 401);
+});
+
+test("the vault lists and reads Markdown, and nothing outside it", async () => {
+  const { data: files } = await call("GET", "/api/vault/files");
+  const paths = files.map((f) => f.path);
+  assert.ok(paths.includes("Garden-Planner/_index.md"));
+  assert.ok(files.every((f) => f.size > 0 && f.updatedAt));
+
+  const read = (p) => call("GET", `/api/vault/file?path=${encodeURIComponent(p)}`);
+  assert.match((await read("README.md")).data.content, /Sample vault/);
+  assert.equal((await read("Garden-Planner/missing.md")).status, 404);
+  assert.equal((await read("README.md/x.md")).status, 404);
+  for (const bad of ["../../README.md", "Garden-Planner/../README.md", "/etc/x.md", ".env", "a/.b/c.md", "a//b.md", "..\\x.md", ""]) {
+    assert.equal((await read(bad)).status, 400, bad);
+  }
+  assert.equal((await call("GET", "/api/vault/file?path=a.md&path=b.md")).status, 400);
+});
+
+test("a reminder stays due until a device receives it", async (t) => {
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const add = async (fields) => {
+    const { data } = await call("POST", "/api/calendar-notes", {
+      title: "Reminder",
+      date: "2026-12-01",
+      reminderAt: past,
+      ...fields,
+    });
+    return data._id;
+  };
+  const once = await add({});
+  const daily = await add({ reminderInterval: "1d" });
+  const dueIds = async () => (await calendarNotesService.getDueReminders()).map((n) => n._id);
+
+  let results = [{ success: false, error: "push service down" }];
+  t.mock.method(pushService, "sendToAll", async () => results);
+  t.mock.method(console, "error", () => {});
+
+  await deliverDueReminders();
+  assert.ok((await dueIds()).includes(once), "still due after a failure");
+
+  results = [{ success: false }, { success: true }];
+  await deliverDueReminders();
+  const due = await dueIds();
+  assert.ok(!due.includes(once) && !due.includes(daily));
+
+  const notes = (await call("GET", "/api/calendar-notes")).data;
+  assert.equal(notes.find((n) => n._id === once).reminderSent, true);
+  const repeated = notes.find((n) => n._id === daily);
+  assert.equal(repeated.reminderSent, false);
+  assert.equal(Date.parse(repeated.reminderAt) - Date.parse(past), 24 * 60 * 60 * 1000);
+});

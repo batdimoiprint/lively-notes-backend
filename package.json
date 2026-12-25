@@ -10,7 +10,8 @@
     "db:sample": "node --env-file=.env.sample scripts/local-db.js seed",
     "db:review": "node --env-file=.env.review scripts/local-db.js copy",
     "dev:sample": "env -u AWS_PROFILE ENV_FILE=.env.sample node --watch server.js",
-    "dev:review": "env -u AWS_PROFILE ENV_FILE=.env.review node --watch server.js"
+    "dev:review": "env -u AWS_PROFILE ENV_FILE=.env.review node --watch server.js",
+    "test": "env -u AWS_PROFILE ENV_FILE=.env.sample AWS_ACCESS_KEY_ID=test node --test"
   },
   "keywords": [],
   "author": "",
