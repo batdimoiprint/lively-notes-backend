@@ -50,6 +50,8 @@ function mapActorItems(items) {
       likesCount: item.likesCount,
       ownerUsername: item.ownerUsername,
       images: Array.isArray(item.images) ? item.images : [],
+      // Publication time, because the newest post is looked up by createdAt.
+      ...(Date.parse(item.timestamp) && { createdAt: new Date(item.timestamp).toISOString() }),
     }));
 }
 
@@ -244,6 +246,7 @@ async function refreshAllUsers() {
 }
 
 module.exports = {
+  mapActorItems,
   scrapeAndStoreUsernames,
   refreshAllUsers,
 };

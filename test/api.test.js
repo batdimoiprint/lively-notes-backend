@@ -14,6 +14,8 @@ const { seed } = require("../scripts/local-db.js");
 const { docClient, TABLES } = require("../db/dynamo.js");
 const { attachLocalSocket } = require("../realtime/local-socket.js");
 const { generateAccessToken, generateSocketTicket } = require("../middleware/jwt.config.js");
+const igPosts = require("../repositories/igPosts.repository.js");
+const { mapActorItems } = require("../service/apifyService.js");
 const pushService = require("../service/push.service.js");
 const calendarNotesService = require("../service/calendarNotes.service.js");
 const { deliverDueReminders } = require("../service/reminderDelivery.service.js");
@@ -365,6 +367,20 @@ test("changes reach every open socket", async () => {
   sockets[0].send('{"action":"ping"}');
   assert.deepEqual(JSON.parse((await pong)[0]), { type: "pong" });
   for (const socket of sockets) socket.close();
+});
+
+test("the newest Instagram post is the one published last", async () => {
+  const post = (id, timestamp) => ({ id, url: `https://x/${id}`, ownerUsername: "newest", timestamp });
+  const posts = mapActorItems([
+    post("1", "2026-12-01T00:00:00.000Z"),
+    post("2", "2026-12-20T00:00:00.000Z"),
+    post("3", "2026-12-10T00:00:00.000Z"),
+  ]);
+  await igPosts.insertPosts(posts);
+  assert.equal((await igPosts.getNewestByUsername("newest")).postID, "2");
+
+  await igPosts.insertPosts(mapActorItems([post("4", undefined)]));
+  assert.equal((await igPosts.getNewestByUsername("newest")).postID, "4");
 });
 
 test("tickets and access tokens are not interchangeable", async () => {
