@@ -22,7 +22,7 @@ async function deliver(note) {
   const results = await pushService.sendToAll({
     title: `📅 Reminder: ${note.title}`,
     body: note.body || "You have a calendar note reminder!",
-    url: "/",
+    url: "/calendar",
     tag: `reminder-${note._id}`,
   });
   // Leave the reminder due when every device failed, so the next run tries

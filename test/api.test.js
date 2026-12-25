@@ -401,11 +401,12 @@ test("a reminder stays due until a device receives it", async (t) => {
   const dueIds = async () => (await calendarNotesService.getDueReminders()).map((n) => n._id);
 
   let results = [{ success: false, error: "push service down" }];
-  t.mock.method(pushService, "sendToAll", async () => results);
+  const send = t.mock.method(pushService, "sendToAll", async () => results);
   t.mock.method(console, "error", () => {});
 
   await deliverDueReminders();
   assert.ok((await dueIds()).includes(once), "still due after a failure");
+  assert.equal(send.mock.calls[0].arguments[0].url, "/calendar");
 
   results = [{ success: false }, { success: true }];
   await deliverDueReminders();
