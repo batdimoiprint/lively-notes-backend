@@ -16,10 +16,38 @@ Minimal Express.js backend for the Lively Notes app implementing notes CRUD, Clo
 * Cookie Parser
 * Cloudinary
 * DynamoDB data layer (`repositories/`)
+* Live updates over WebSocket
+* Read-only API for the Markdown memory vault
+
+# Local development
+
+Local work uses DynamoDB Local in Docker, never the live tables.
+
+```bash
+npm install
+npm run db:start     # DynamoDB Local on port 8010
+npm run db:sample    # invented data, login code 123456
+npm run dev:sample   # API on port 3100, restarts on changes
+npm test             # end-to-end checks in their own database
+```
+
+To try a version with your own data, create `.env.review` (ignored by git) from `.env.sample`: set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to `review`, `LIVE_AWS_PROFILE` to a profile that can read the live tables, another `PORT`, and new token secrets. `npm run db:review` copies the live tables one way, and `npm run dev:review` starts the API on the copy. Nothing is ever written back.
+
+# Live updates
+
+Each change goes through `broadcastSyncEvent()` in `service/sync.service.js`. It stores the last event for clients that poll `GET /api/notes/sync-status` and sends `{"type":"sync","domain","action","id","timestamp"}` to every open socket.
+
+* Clients call `POST /api/auth/ws-ticket` with their session and open a socket with the ticket within 60 seconds. `{"action":"ping"}` is answered with `{"type":"pong"}`.
+* Locally, `realtime/local-socket.js` serves `/ws` on the API's own port.
+* On AWS, an API Gateway WebSocket API holds the sockets. `handlers/socket.js` keeps the list of them in DynamoDB, and `realtime/gateway-socket.js` posts to each one. `WS_URL` switches this on.
+
+# Memory vault
+
+`GET /api/vault/files` lists the Markdown files and `GET /api/vault/file?path=` returns one. Both need a session, and nothing is ever written. The files come from an S3 bucket (`VAULT_S3_BUCKET`) or a local folder (`VAULT_DIR`).
 
 # Environment Variables
 
-Loaded from `.env` (production), `.env.staging` (staging), or `.env.local` (everything else) — see `server.js`.
+Loaded from `.env` (production), `.env.staging` (staging), or `.env.local` (everything else) — see `server.js`. `ENV_FILE` names another file, and then only that one is read.
 
 | Variable | Purpose |
 |---|---|
@@ -31,7 +59,9 @@ Loaded from `.env` (production), `.env.staging` (staging), or `.env.local` (ever
 | `APIFY_URL`, `APIFY_USER_ID`, `APIFY_PAT` | Apify Instagram scraper |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push |
 | `AWS_REGION` | DynamoDB region for local runs (`ap-southeast-1`); reserved/auto-set on Lambda |
-| `DDB_TABLE_NOTES`, `DDB_TABLE_SECTIONS`, `DDB_TABLE_TODOS`, `DDB_TABLE_CALENDAR_NOTES`, `DDB_TABLE_SETTINGS`, `DDB_TABLE_PUSH_SUBSCRIPTIONS`, `DDB_TABLE_IG_POSTS`, `DDB_TABLE_USER` | DynamoDB table names |
+| `DDB_TABLE_NOTES`, `DDB_TABLE_SECTIONS`, `DDB_TABLE_TODOS`, `DDB_TABLE_CALENDAR_NOTES`, `DDB_TABLE_SETTINGS`, `DDB_TABLE_PUSH_SUBSCRIPTIONS`, `DDB_TABLE_IG_POSTS`, `DDB_TABLE_USER`, `DDB_TABLE_JOB_APPLICATIONS`, `DDB_TABLE_SOCKET_CONNECTIONS` | DynamoDB table names. The defaults are in `db/dynamo.js` |
+| `WS_URL` | WebSocket address on AWS (`wss://…/prod`). Leave it out locally |
+| `VAULT_S3_BUCKET` or `VAULT_DIR` | Where the memory vault is. `VAULT_AWS_PROFILE` names the profile for the bucket on local runs |
 
 ## Secrets on Lambda
 
@@ -43,6 +73,7 @@ The deployed functions use the entries in `lambda/*.mjs`. Each one reads the sec
 
 # Scripts
 
-* `scripts/grant-sync-state.sh` — run once with admin AWS credentials before deploying the DynamoDB-only code; lets the content, todos, calendar and reminder roles use the `SYNC_STATE` item in the settings table
+* `scripts/aws-setup.sh` — run with admin AWS credentials before merging; creates the WebSocket API, its function and connection table, the vault route, and the permissions for them
+* `scripts/local-db.js` — fills DynamoDB Local (`npm run db:sample`, `npm run db:review`)
 * `scripts/backfill-ig-colors.js [--dry-run]` — fills in missing color data on Instagram posts
 * `scripts/seed-job-applications.js` — seeds example job applications
