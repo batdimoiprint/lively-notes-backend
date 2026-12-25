@@ -1,7 +1,6 @@
 /**
  * Seed example Job Tracker data. Idempotent: skips any (company, position)
- * pair that already exists. Writes go through the repository, so MongoDB is
- * authoritative and DynamoDB gets the usual best-effort dual-write.
+ * pair that already exists. Writes go through the repository.
  *
  * Usage: node scripts/seed-job-applications.js
  */
@@ -13,7 +12,6 @@ const envFile =
       : ".env.local";
 require("dotenv").config({ path: envFile, quiet: true });
 
-const mongoClient = require("../db/db.js");
 const jobApplicationsRepository = require("../repositories/jobApplications.repository.js");
 
 const today = new Date().toISOString().slice(0, 10);
@@ -134,7 +132,6 @@ const EXAMPLES = [
   }
 
   console.log(`\nDone: ${inserted} inserted, ${EXAMPLES.length - inserted} skipped.`);
-  await mongoClient.close();
   process.exit(0);
 })().catch((err) => {
   console.error("Seed failed:", err);

@@ -1,53 +1,77 @@
 const crypto = require("crypto");
-const { ObjectId } = require("mongodb");
+const { UpdateCommand, DeleteCommand } = require("@aws-sdk/lib-dynamodb");
+const { docClient } = require("../db/dynamo.js");
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Records created in the MongoDB era keep their ObjectId hex string as id.
+const LEGACY_ID_REGEX = /^[0-9a-f]{24}$/i;
 
-// READ_SOURCE gates which store serves reads: "mongo" (default) or "dynamo".
-// Writes always go to both stores; MongoDB stays authoritative.
-function readSource() {
-  return process.env.READ_SOURCE === "dynamo" ? "dynamo" : "mongo";
-}
-
-function readsFromDynamo() {
-  return readSource() === "dynamo";
-}
-
-// New records get an app-generated UUID used as BOTH the Mongo _id and the
-// DynamoDB partition key, so the two stores agree on identity. Historical
-// records use their Mongo ObjectId hex string as the shared id (see
-// scripts/migrate-to-dynamo.js).
 function newId() {
   return crypto.randomUUID();
 }
 
-// Ids are either legacy ObjectId hex strings or app-generated UUIDs.
 function isValidId(id) {
   return (
-    typeof id === "string" && (ObjectId.isValid(id) || UUID_REGEX.test(id))
+    typeof id === "string" && (LEGACY_ID_REGEX.test(id) || UUID_REGEX.test(id))
   );
 }
 
-// Mongo _id is an ObjectId for legacy docs and a UUID string for new docs.
-function toMongoId(id) {
-  return typeof id === "string" && ObjectId.isValid(id) ? new ObjectId(id) : id;
+function buildSetExpression(fields) {
+  const names = {};
+  const values = {};
+  const sets = [];
+  Object.entries(fields)
+    .filter(([, value]) => value !== undefined)
+    .forEach(([key, value], i) => {
+      names[`#f${i}`] = key;
+      values[`:v${i}`] = value;
+      sets.push(`#f${i} = :v${i}`);
+    });
+  return { names, values, expression: `SET ${sets.join(", ")}`, isEmpty: sets.length === 0 };
 }
 
-// The DynamoDB write is best-effort during the dual-write window: Mongo has
-// already succeeded, so log the failure for reconciliation (re-run the
-// backfill) instead of failing the request.
-async function bestEffortDynamo(label, fn) {
+// Resolves to false when the write's condition fails (the item is missing);
+// every other error propagates so the request fails instead of losing data.
+async function sendIfConditionHolds(command) {
   try {
-    return await fn();
+    await docClient.send(command);
+    return true;
   } catch (err) {
-    console.error(`[dynamo-write-failed] ${label}:`, err.message);
-    return null;
+    const conditionFailed =
+      err.name === "ConditionalCheckFailedException" ||
+      (err.name === "TransactionCanceledException" &&
+        err.CancellationReasons?.some((r) => r.Code === "ConditionalCheckFailed"));
+    if (conditionFailed) return false;
+    throw err;
   }
 }
 
-// DynamoDB items store the shared id under "id"; the API contract (and the
-// frontend) expect Mongo-shaped documents keyed by "_id".
+// SETs fields on an existing item; never creates one.
+async function updateExisting(TableName, Key, fields) {
+  const { names, values, expression, isEmpty } = buildSetExpression(fields);
+  if (isEmpty) return false;
+  return sendIfConditionHolds(
+    new UpdateCommand({
+      TableName,
+      Key,
+      UpdateExpression: expression,
+      ConditionExpression: "attribute_exists(#pk)",
+      ExpressionAttributeNames: { ...names, "#pk": Object.keys(Key)[0] },
+      ExpressionAttributeValues: values,
+    })
+  );
+}
+
+async function deleteItem(TableName, Key) {
+  const { Attributes } = await docClient.send(
+    new DeleteCommand({ TableName, Key, ReturnValues: "ALL_OLD" })
+  );
+  return { acknowledged: true, deletedCount: Attributes ? 1 : 0 };
+}
+
+// DynamoDB items store the id under "id"; the API contract (and the frontend)
+// expect documents keyed by "_id".
 function fromDynamoItem(item) {
   if (!item) return null;
   const { id, ...rest } = item;
@@ -73,12 +97,12 @@ function chunk(array, size) {
 }
 
 module.exports = {
-  readSource,
-  readsFromDynamo,
   newId,
   isValidId,
-  toMongoId,
-  bestEffortDynamo,
+  buildSetExpression,
+  sendIfConditionHolds,
+  updateExisting,
+  deleteItem,
   fromDynamoItem,
   fromDynamoItems,
   toIso,

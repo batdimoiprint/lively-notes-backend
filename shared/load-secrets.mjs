@@ -3,7 +3,6 @@ import { SSMClient, paginateGetParametersByPath } from "@aws-sdk/client-ssm";
 const REQUIRED = [
   "ACCESS_TOKEN_SECRET",
   "REFRESH_TOKEN_SECRET",
-  "MONGODB_URI",
   "APIFY_PAT",
   "CLOUDINARY_API_KEY",
   "CLOUDINARY_API_SECRET",

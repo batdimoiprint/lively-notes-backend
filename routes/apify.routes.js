@@ -115,7 +115,7 @@ router.post("/actor/dataset" , apifyController.getDataset)
  *     tags:
  *       - Apify
  *     summary: Run Instagram Scraper
- *     description: Starts the Instagram scraper actor for a specific profile and stores returned posts in MongoDB after uploading images to Cloudinary.
+ *     description: Starts the Instagram scraper actor for a specific profile and stores returned posts in DynamoDB after uploading images to Cloudinary.
  *     requestBody:
  *       required: true
  *       content:
@@ -172,7 +172,7 @@ router.post("/run-actor" , apifyController.runActor)
  *     tags:
  *       - Apify
  *     summary: Refresh all saved IG usernames
- *     description: Loads the authenticated user's saved `igUsernames` and runs the Instagram scraper actor for each username, storing any returned posts in MongoDB after uploading images to Cloudinary.
+ *     description: Loads the authenticated user's saved `igUsernames` and runs the Instagram scraper actor for each username, storing any returned posts in DynamoDB after uploading images to Cloudinary.
  *     responses:
  *       200:
  *         description: Refresh completed successfully

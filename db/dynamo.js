@@ -25,4 +25,18 @@ const TABLES = {
   user: process.env.DDB_TABLE_USER || "lively-notes-user",
 };
 
-module.exports = { docClient, TABLES };
+// Scan/Query responses stop at 1MB; follow LastEvaluatedKey to get every item.
+async function fetchAll(Command, params) {
+  const items = [];
+  let ExclusiveStartKey;
+  do {
+    const page = await docClient.send(
+      new Command({ ...params, ExclusiveStartKey })
+    );
+    items.push(...(page.Items || []));
+    ExclusiveStartKey = page.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return items;
+}
+
+module.exports = { docClient, TABLES, fetchAll };

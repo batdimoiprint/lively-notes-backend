@@ -3,8 +3,7 @@
  *
  * For each post whose cloudinaryPics entries lack colors/predominant, calls
  * cloudinary.uploader.explicit(public_id, { type: "upload", colors: true })
- * and writes the result back to both MongoDB (ig_posts) and DynamoDB
- * (lively-notes-ig-posts).
+ * and writes the result back to DynamoDB (lively-notes-ig-posts).
  *
  * Idempotent: posts that already have color data are skipped.
  *
@@ -22,13 +21,9 @@ const envFile =
       : ".env.local";
 require("dotenv").config({ path: envFile, quiet: true });
 
-const mongoClient = require("../db/db.js");
 const { UpdateCommand, ScanCommand } = require("@aws-sdk/lib-dynamodb");
-const { docClient, TABLES } = require("../db/dynamo.js");
+const { docClient, TABLES, fetchAll } = require("../db/dynamo.js");
 const cloudinary = require("../config/cloudinary.config.js");
-
-const myDB = mongoClient.db("livelydesktopnotes");
-const igPostsCollection = myDB.collection("ig_posts");
 
 // --- CLI flags ---
 const DRY_RUN = process.argv.includes("--dry-run");
@@ -61,28 +56,17 @@ async function fetchColors(publicId) {
   };
 }
 
-async function updateMongo(url, cloudinaryPics) {
-  await igPostsCollection.updateOne(
-    { url },
-    { $set: { cloudinaryPics } },
-  );
-}
-
 async function updateDynamo(url, cloudinaryPics) {
-  try {
-    await docClient.send(
-      new UpdateCommand({
-        TableName: TABLES.igPosts,
-        Key: { url },
-        UpdateExpression: "SET cloudinaryPics = :pics",
-        ConditionExpression: "attribute_exists(#u)",
-        ExpressionAttributeNames: { "#u": "url" },
-        ExpressionAttributeValues: { ":pics": cloudinaryPics },
-      }),
-    );
-  } catch (err) {
-    console.error(`[dynamo-write-failed] backfill(${url}):`, err.message);
-  }
+  await docClient.send(
+    new UpdateCommand({
+      TableName: TABLES.igPosts,
+      Key: { url },
+      UpdateExpression: "SET cloudinaryPics = :pics",
+      ConditionExpression: "attribute_exists(#u)",
+      ExpressionAttributeNames: { "#u": "url" },
+      ExpressionAttributeValues: { ":pics": cloudinaryPics },
+    }),
+  );
 }
 
 // Simple concurrency limiter — no extra dependency needed.
@@ -107,9 +91,9 @@ async function mapWithConcurrency(items, concurrency, fn) {
     ` — using ${envFile}`,
   );
 
-  // Scan all posts from MongoDB (authoritative source)
-  const allPosts = await igPostsCollection.find({}).toArray();
-  console.log(`Total posts in MongoDB: ${allPosts.length}`);
+  // Scan all posts from DynamoDB
+  const allPosts = await fetchAll(ScanCommand, { TableName: TABLES.igPosts });
+  console.log(`Total posts in DynamoDB: ${allPosts.length}`);
 
   // Filter to posts that need color backfill
   const postsNeedingColors = allPosts.filter((post) =>
@@ -127,7 +111,6 @@ async function mapWithConcurrency(items, concurrency, fn) {
 
   if (DRY_RUN) {
     console.log("\nDry run complete — no API calls or database writes made.");
-    await mongoClient.close();
     process.exit(0);
   }
 
@@ -155,7 +138,6 @@ async function mapWithConcurrency(items, concurrency, fn) {
         }),
       );
 
-      await updateMongo(url, updatedPics);
       await updateDynamo(url, updatedPics);
 
       processedPosts++;
@@ -176,7 +158,6 @@ async function mapWithConcurrency(items, concurrency, fn) {
     `\n  Errors: ${errorCount}`,
   );
 
-  await mongoClient.close();
   process.exit(errorCount > 0 ? 1 : 0);
 })().catch((err) => {
   console.error("Backfill failed:", err);
