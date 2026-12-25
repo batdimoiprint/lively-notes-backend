@@ -23,6 +23,8 @@ const TABLES = {
   pushSubscriptions: process.env.DDB_TABLE_PUSH_SUBSCRIPTIONS || "lively-notes-push-subscriptions",
   igPosts: process.env.DDB_TABLE_IG_POSTS || "lively-notes-ig-posts",
   user: process.env.DDB_TABLE_USER || "lively-notes-user",
+  socketConnections:
+    process.env.DDB_TABLE_SOCKET_CONNECTIONS || "lively-notes-socket-connections",
 };
 
 // Scan/Query responses stop at 1MB; follow LastEvaluatedKey to get every item.

@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const { after, before, beforeEach, test } = require("node:test");
 const { randomUUID } = require("node:crypto");
 const { once } = require("node:events");
+const http = require("node:http");
 const { WebSocket } = require("ws");
 const { ScanCommand, UpdateCommand } = require("@aws-sdk/lib-dynamodb");
 
@@ -15,6 +16,7 @@ const { docClient, TABLES } = require("../db/dynamo.js");
 const { attachLocalSocket } = require("../realtime/local-socket.js");
 const { generateAccessToken, generateSocketTicket } = require("../middleware/jwt.config.js");
 const igPosts = require("../repositories/igPosts.repository.js");
+const socketConnections = require("../repositories/socketConnections.repository.js");
 const { mapActorItems } = require("../service/apifyService.js");
 const pushService = require("../service/push.service.js");
 const calendarNotesService = require("../service/calendarNotes.service.js");
@@ -381,6 +383,58 @@ test("the newest Instagram post is the one published last", async () => {
 
   await igPosts.insertPosts(mapActorItems([post("4", undefined)]));
   assert.equal((await igPosts.getNewestByUsername("newest")).postID, "4");
+});
+
+test("on AWS, changes are posted to every socket that API Gateway holds", async (t) => {
+  const answers = { "gone=": 410, "opening=": 410, "broken=": 500 };
+  const posted = [];
+  const gateway = http.createServer(async (req, res) => {
+    const id = decodeURIComponent(req.url.replace("/prod/@connections/", ""));
+    posted.push([id, JSON.parse(Buffer.concat(await req.toArray()))]);
+    const type = answers[id] === 410 ? "GoneException" : "InternalServerError";
+    res.writeHead(answers[id] ?? 200, answers[id] && { "x-amzn-ErrorType": type }).end("{}");
+  });
+  await once(gateway.listen(0, "127.0.0.1"), "listening");
+  t.after(() => gateway.closeAllConnections() ?? gateway.close());
+  process.env.WS_URL = `ws://127.0.0.1:${gateway.address().port}/prod`;
+  t.after(() => delete process.env.WS_URL);
+  const { handler } = require("../handlers/socket.js");
+  const { sendToAllGatewaySockets } = require("../realtime/gateway-socket.js");
+
+  const route = (routeKey, connectionId, ticket) =>
+    handler({ requestContext: { routeKey, connectionId }, queryStringParameters: { ticket } });
+  const ids = async () => (await socketConnections.getAll()).map(({ id }) => id).sort();
+
+  assert.deepEqual(await route("$connect", "a=", "forged"), { statusCode: 401 });
+  assert.deepEqual(await handler({ requestContext: { routeKey: "$connect", connectionId: "a=" } }), {
+    statusCode: 401,
+  });
+  const ticket = generateSocketTicket("user");
+  for (const id of ["a=", "b=", "left=", "gone=", "opening="]) {
+    assert.deepEqual(await route("$connect", id, ticket), { statusCode: 200 });
+  }
+  await route("$disconnect", "left=");
+  await docClient.send(
+    new UpdateCommand({
+      TableName: TABLES.socketConnections,
+      Key: { id: "gone=" },
+      UpdateExpression: "SET connectedAt = :then",
+      ExpressionAttributeValues: { ":then": Date.now() - 60_000 },
+    })
+  );
+
+  await route("ping", "a=");
+  assert.deepEqual(posted.splice(0), [["a=", { type: "pong" }]]);
+
+  const event = { domain: "todos", action: "create", id: "1", timestamp: 1 };
+  await sendToAllGatewaySockets(event);
+  assert.deepEqual(posted.map(([id]) => id).sort(), ["a=", "b=", "gone=", "opening="]);
+  assert.deepEqual(posted[0][1], { type: "sync", ...event });
+  assert.deepEqual(await ids(), ["a=", "b=", "opening="]);
+
+  await socketConnections.add("broken=");
+  await assert.rejects(sendToAllGatewaySockets(event), /1 of 4 sockets/);
+  assert.ok((await ids()).includes("broken="));
 });
 
 test("tickets and access tokens are not interchangeable", async () => {

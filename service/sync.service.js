@@ -8,6 +8,12 @@ function onSyncEvent(listener) {
   return () => listeners.delete(listener);
 }
 
+// On AWS every function posts to the sockets that API Gateway holds. Locally
+// realtime/local-socket.js listens instead.
+if (process.env.WS_URL) {
+  onSyncEvent(require("../realtime/gateway-socket.js").sendToAllGatewaySockets);
+}
+
 // Announces a stored change to every connected client. Awaited by callers,
 // because Lambda freezes the process as soon as the response is sent. A failed
 // announcement is logged and never fails the write that caused it.

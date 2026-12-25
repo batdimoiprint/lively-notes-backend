@@ -61,7 +61,11 @@ const KEYS = {
   pushSubscriptions: { hash: "endpoint" },
   igPosts: { hash: "url", indexes: { "owner-createdAt-index": ["ownerUsername", "createdAt"] } },
   user: { hash: "id" },
+  socketConnections: { hash: "id" },
 };
+// Real devices would get duplicate reminders from the local loop, and real
+// sockets cannot be reached from here.
+const NOT_COPIED = new Set(["pushSubscriptions", "socketConnections"]);
 const NUMBER_KEYS = new Set(["order"]);
 
 function keySchema([hash, range]) {
@@ -146,9 +150,7 @@ async function copy() {
 
   await recreateTables();
   for (const domain of Object.keys(KEYS)) {
-    // Real device subscriptions would make the local reminder loop send
-    // duplicate notifications.
-    if (domain === "pushSubscriptions") continue;
+    if (NOT_COPIED.has(domain)) continue;
     const items = [];
     let ExclusiveStartKey;
     do {
