@@ -39,7 +39,7 @@ function createServiceApp({ jsonLimit = "10kb" } = {}) {
       max: 200,
       standardHeaders: true,
       legacyHeaders: false,
-      validate: { xForwardedForHeader: false },
+      validate: { xForwardedForHeader: false, forwardedHeader: false },
       message: { error: "Too many requests. Try again later." }
     });
     app.use(limiter);
