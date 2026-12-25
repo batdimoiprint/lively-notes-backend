@@ -1,18 +1,7 @@
 const express = require("express");
 const todosController = require("../controller/todos.controller");
-const syncService = require("../service/sync.service");
 
 const router = express.Router();
-
-router.get("/sync-status", async (req, res) => {
-  const status = await syncService.getSyncStatus();
-  res.status(200).json(status);
-});
-
-router.get("/sync-events", (req, res) => {
-  const userId = req.user?.userId || req.user?.id || "global_user";
-  syncService.registerSyncStream(userId, res);
-});
 
 /**
  * @swagger
@@ -62,6 +51,10 @@ router.get("/", todosController.listTodos);
  *           schema:
  *             type: object
  *             properties:
+ *               _id:
+ *                 type: string
+ *                 format: uuid
+ *                 description: Optional id made by the client. Sending it again returns the stored todo.
  *               text:
  *                 type: string
  *                 example: "Buy groceries"
@@ -142,7 +135,9 @@ router.delete("/", todosController.deleteTodo);
  *       200:
  *         description: Todo updated successfully
  *       400:
- *         description: Invalid ID format
+ *         description: Invalid ID format or nothing to update
+ *       404:
+ *         description: Todo not found
  */
 router.put("/", todosController.updateTodo);
 

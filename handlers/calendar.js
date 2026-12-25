@@ -8,10 +8,14 @@ const envFile =
 require("dotenv").config({ path: path.resolve(__dirname, "../", envFile) });
 
 const serverless = require("serverless-http");
-const { createServiceApp, registerErrorHandlers } = require("../shared/app-factory.js");
+const {
+  createServiceApp,
+  registerErrorHandlers,
+  LONG_TEXT_JSON_LIMIT,
+} = require("../shared/app-factory.js");
 const { authJWT } = require("../middleware/jwt.config.js");
 
-const app = createServiceApp();
+const app = createServiceApp({ jsonLimit: LONG_TEXT_JSON_LIMIT });
 
 // Import Routes
 const calendarNotesRouter = require("../routes/calendarNotes.routes.js");

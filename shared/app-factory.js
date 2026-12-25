@@ -1,37 +1,31 @@
 const express = require("express");
 const cookieParser = require("cookie-parser");
+const cors = require("cors");
 const helmet = require("helmet");
 const morgan = require("morgan");
 const rateLimit = require("express-rate-limit");
+const corsOptions = require("../config/cors.config.js");
 
-function createServiceApp() {
+// For routes that store long text. DynamoDB stops at 400KB per item, so this
+// leaves room for the other fields.
+const LONG_TEXT_JSON_LIMIT = "380kb";
+
+function createServiceApp({ jsonLimit = "10kb" } = {}) {
   const app = express();
 
   // Enable trust proxy for AWS API Gateway / CloudFront X-Forwarded-For headers
   app.set("trust proxy", 1);
 
-  // Universal CORS for Serverless, Preflight OPTIONS, and Multi-Origin (Wallpaper Engine, Vercel, Local)
   app.use((req, res, next) => {
     // Normalize trailing slashes (e.g., /api/notes/ -> /api/notes)
     if (req.url && req.path && req.path.length > 1 && req.path.endsWith("/")) {
       const query = req.url.slice(req.path.length);
       req.url = req.path.slice(0, -1) + query;
     }
-
-    if (!res.getHeader("Access-Control-Allow-Origin")) {
-      const origin = req.headers.origin || "*";
-      const reqHeaders = req.headers["access-control-request-headers"] || "authorization, content-type, x-sync, sync, cookie, x-requested-with, accept, sentry-trace, baggage, cache-control, pragma";
-      res.setHeader("Access-Control-Allow-Origin", origin);
-      res.setHeader("Access-Control-Allow-Credentials", "true");
-      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", reqHeaders);
-    }
-
-    if (req.method === "OPTIONS") {
-      return res.status(200).end();
-    }
     next();
   });
+
+  app.use(cors(corsOptions));
 
   app.use(helmet({
     crossOriginResourcePolicy: false,
@@ -51,8 +45,14 @@ function createServiceApp() {
     app.use(limiter);
   }
 
-  app.use(express.json({ limit: "10kb" }));
-  app.use(express.urlencoded({ extended: true, limit: "10kb" }));
+  // JSON only. Accepting HTML form posts would let another site submit one
+  // with this app's cookies.
+  app.use(express.json({ limit: jsonLimit }));
+  app.use((req, res, next) => {
+    // Express 5 leaves the body undefined when there is none.
+    req.body ??= {};
+    next();
+  });
 
   if (process.env.NODE_ENV === "development") {
     app.use(morgan("dev"));
@@ -66,29 +66,20 @@ function createServiceApp() {
 }
 
 function registerErrorHandlers(app) {
-  // Error Handler
-  app.use((err, req, res, next) => {
-    console.error(err.stack);
-    const origin = req.headers.origin || "*";
-    res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Access-Control-Allow-Credentials", "true");
-    res.status(err.status || 500).json({
-      error: err.message || "Internal Server Error"
-    });
+  app.use((req, res) => {
+    res.status(404).json({ error: "Route not found" });
   });
 
-  // 404 Handler
-  app.use((req, res) => {
-    const origin = req.headers.origin || "*";
-    res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Access-Control-Allow-Credentials", "true");
-    res.status(404).json({
-      error: "Route not found",
-      reqPath: req.path,
-      reqUrl: req.url,
-      reqOriginalUrl: req.originalUrl
+  app.use((err, req, res, next) => {
+    const status = err.status || 500;
+    if (status >= 500) console.error(err);
+    if (res.headersSent) return next(err);
+    res.status(status).json({
+      // Messages from failed AWS calls name tables and roles.
+      error: status < 500 ? err.message : "Internal Server Error",
+      ...err.details,
     });
   });
 }
 
-module.exports = { createServiceApp, registerErrorHandlers };
+module.exports = { createServiceApp, registerErrorHandlers, LONG_TEXT_JSON_LIMIT };

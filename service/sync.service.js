@@ -1,112 +1,40 @@
 const syncStateRepository = require("../repositories/syncState.repository.js");
 
-const connectionsByUserId = new Map();
-let memoryLastEventTimestamp = Date.now();
-let memoryLastEvent = null;
+const listeners = new Set();
 
-function getUserConnections(userId) {
-  if (!connectionsByUserId.has(userId)) {
-    connectionsByUserId.set(userId, new Set());
-  }
-  return connectionsByUserId.get(userId);
+// Calls listener(event) after every change. Returns a function that stops it.
+function onSyncEvent(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
-function writeSseEvent(res, eventName, data) {
-  if (eventName) {
-    res.write(`event: ${eventName}\n`);
-  }
-  res.write(`data: ${JSON.stringify(data)}\n\n`);
-}
-
-function registerSyncStream(userId, res) {
-  res.status(200);
-  res.setHeader("Content-Type", "text/event-stream");
-  res.setHeader("Cache-Control", "no-store, no-cache, no-transform, must-revalidate");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-
-  if (typeof res.flushHeaders === "function") {
-    res.flushHeaders();
-  }
-
-  res.write(": connected\n\n");
-
-  const userConnections = getUserConnections(userId);
-  userConnections.add(res);
-
-  const heartbeat = setInterval(() => {
-    if (!res.writableEnded) {
-      res.write(": ping\n\n");
-    }
-  }, 15000);
-
-  const cleanup = () => {
-    clearInterval(heartbeat);
-    userConnections.delete(res);
-    if (userConnections.size === 0) {
-      connectionsByUserId.delete(userId);
-    }
-  };
-
-  res.on("close", cleanup);
-  res.on("finish", cleanup);
-
-  return cleanup;
-}
-
-async function broadcastSyncEvent(userId, { domain, action, id }) {
-  const now = Date.now();
+// Announces a stored change to every connected client. Awaited by callers,
+// because Lambda freezes the process as soon as the response is sent. A failed
+// announcement is logged and never fails the write that caused it.
+async function broadcastSyncEvent({ domain, action, id }) {
   const event = {
     domain,
     action,
     id: id ? String(id) : null,
-    timestamp: now,
+    timestamp: Date.now(),
   };
 
-  memoryLastEventTimestamp = now;
-  memoryLastEvent = event;
-
-  // Persist synchronously before Lambda freezes event loop
-  try {
-    await syncStateRepository.save({ lastEventTimestamp: now, lastEvent: event });
-  } catch (err) {
-    console.error("Failed to persist sync state:", err);
+  const deliveries = await Promise.allSettled([
+    syncStateRepository.save({ lastEventTimestamp: event.timestamp, lastEvent: event }),
+    ...[...listeners].map(async (listener) => listener(event)),
+  ]);
+  for (const { reason } of deliveries) {
+    if (reason) console.error("Failed to announce change:", reason);
   }
-
-  let broadcastedCount = 0;
-  for (const [, userConnections] of connectionsByUserId.entries()) {
-    for (const res of userConnections) {
-      if (!res.writableEnded) {
-        writeSseEvent(res, "sync", event);
-        broadcastedCount++;
-      }
-    }
-  }
-
-  return broadcastedCount > 0;
 }
 
+// For clients that poll instead of holding a socket.
 async function getSyncStatus() {
-  try {
-    const doc = await syncStateRepository.get();
-    if (doc && doc.lastEventTimestamp) {
-      return {
-        lastEventTimestamp: Math.max(memoryLastEventTimestamp, doc.lastEventTimestamp),
-        lastEvent: doc.lastEvent || memoryLastEvent,
-      };
-    }
-  } catch (err) {
-    // Fallback to in-memory status
-    console.error("Failed to read sync state:", err);
-  }
+  const state = await syncStateRepository.get();
   return {
-    lastEventTimestamp: memoryLastEventTimestamp,
-    lastEvent: memoryLastEvent,
+    lastEventTimestamp: state?.lastEventTimestamp ?? 0,
+    lastEvent: state?.lastEvent ?? null,
   };
 }
 
-module.exports = {
-  registerSyncStream,
-  broadcastSyncEvent,
-  getSyncStatus,
-};
+module.exports = { onSyncEvent, broadcastSyncEvent, getSyncStatus };

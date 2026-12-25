@@ -1,25 +1,6 @@
-const syncService = require("../service/sync.service.js");
-const { authJWT, optionalAuthJWT } = require("../middleware/jwt.config.js");
+const { authJWT } = require("../middleware/jwt.config.js");
 
 const registerRoutes = (app) => {
-  // Sync Realtime Public Status Route (No Auth required for timestamp polling)
-  app.get(
-    ["/api/notes/sync-status", "/notes/sync-status", "/api/sync/status", "/sync/status", "/sync-status"],
-    (req, res) => {
-      res.status(200).json(syncService.getSyncStatus());
-    }
-  );
-
-  // Sync Realtime Event Stream (Authenticated SSE)
-  app.get(
-    ["/api/notes/sync-events", "/notes/sync-events", "/api/sync/events", "/sync/events", "/sync-events"],
-    authJWT,
-    (req, res) => {
-      const userId = req.user?.userId || req.user?.id || "global_user";
-      syncService.registerSyncStream(userId, res);
-    }
-  );
-
   // Wake Route
   const wakerRouter = require("./waker.routes.js");
   app.use(["/api/wake", "/wake"], wakerRouter);
@@ -62,7 +43,7 @@ const registerRoutes = (app) => {
 
   // IGPosts Routes
   const igpostRouter = require("./igpost.routes.js");
-  app.use(["/api/igpost", "/igpost"], optionalAuthJWT, igpostRouter);
+  app.use(["/api/igpost", "/igpost"], authJWT, igpostRouter);
 
   // Pomodoro Sound Routes
   const soundRouter = require("./sound.routes.js");
@@ -83,10 +64,6 @@ const registerRoutes = (app) => {
   // Push Notification Routes
   const pushRouter = require("./push.routes.js");
   app.use(["/api/push", "/push"], authJWT, pushRouter);
-
-  // Sync Realtime SSE Routes
-  const syncRouter = require("./sync.routes.js");
-  app.use(["/api/sync", "/sync"], authJWT, syncRouter);
 };
 
 module.exports = registerRoutes;

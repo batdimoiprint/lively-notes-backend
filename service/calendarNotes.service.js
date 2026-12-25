@@ -1,6 +1,7 @@
 const calendarNotesRepository = require("../repositories/calendarNotes.repository.js");
 const { isValidId } = require("../repositories/repository.util.js");
 const { broadcastSyncEvent } = require("./sync.service.js");
+const { HttpError } = require("../shared/http-error.js");
 
 async function getAll() {
   return calendarNotesRepository.getAll();
@@ -22,15 +23,11 @@ async function createNote(payload) {
     isWholeDay: !!payload.isWholeDay,
     createdAt: new Date(),
   });
-  await broadcastSyncEvent("global_user", { domain: "calendarNotes", action: "create", id: result?._id || result?.insertedId });
+  await broadcastSyncEvent({ domain: "calendarNotes", action: "create", id: result._id });
   return result;
 }
 
 async function updateNote(payload) {
-  if (!isValidId(payload._id)) {
-    return { acknowledged: false, modified: 0 };
-  }
-
   const updateFields = {};
   if (payload.title !== undefined) updateFields.title = payload.title;
   if (payload.body !== undefined) updateFields.body = payload.body;
@@ -50,16 +47,16 @@ async function updateNote(payload) {
   }
 
   const result = await calendarNotesRepository.update(payload._id, updateFields);
-  await broadcastSyncEvent("global_user", { domain: "calendarNotes", action: "update", id: payload._id });
+  if (result.modified === 0) throw new HttpError(404, "Calendar note not found");
+  await broadcastSyncEvent({ domain: "calendarNotes", action: "update", id: payload._id });
   return result;
 }
 
 async function deleteNote(id) {
-  if (!isValidId(id)) {
-    return { acknowledged: false, deletedCount: 0 };
-  }
   const result = await calendarNotesRepository.remove(id);
-  await broadcastSyncEvent("global_user", { domain: "calendarNotes", action: "delete", id });
+  if (result.deletedCount > 0) {
+    await broadcastSyncEvent({ domain: "calendarNotes", action: "delete", id });
+  }
   return result;
 }
 
@@ -68,15 +65,9 @@ async function getDueReminders() {
 }
 
 async function markReminderSent(id) {
-  return calendarNotesRepository.markReminderSent(id);
-}
-
-function isValidDateString(dateStr) {
-  if (typeof dateStr !== "string") return false;
-  const regex = /^\d{4}-\d{2}-\d{2}$/;
-  if (!regex.test(dateStr)) return false;
-  const date = new Date(dateStr + "T00:00:00Z");
-  return !isNaN(date.getTime());
+  const result = await calendarNotesRepository.markReminderSent(id);
+  await broadcastSyncEvent({ domain: "calendarNotes", action: "update", id });
+  return result;
 }
 
 module.exports = {
@@ -88,5 +79,4 @@ module.exports = {
   getDueReminders,
   markReminderSent,
   isValidId,
-  isValidDateString,
 };

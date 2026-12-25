@@ -1,6 +1,7 @@
 const jobApplicationsRepository = require("../repositories/jobApplications.repository.js");
 const { isValidId, newId } = require("../repositories/repository.util.js");
 const { broadcastSyncEvent } = require("./sync.service.js");
+const { HttpError } = require("../shared/http-error.js");
 
 const STATUS_VALUES = [
   "applied",
@@ -15,14 +16,6 @@ const STATUS_VALUES = [
 
 function isValidStatus(status) {
   return STATUS_VALUES.includes(status);
-}
-
-function isValidDateString(dateStr) {
-  if (typeof dateStr !== "string") return false;
-  const regex = /^\d{4}-\d{2}-\d{2}$/;
-  if (!regex.test(dateStr)) return false;
-  const date = new Date(dateStr + "T00:00:00Z");
-  return !isNaN(date.getTime());
 }
 
 // Stages are fully user-defined subitems; each keeps a stable server/client
@@ -57,15 +50,11 @@ async function createJob(payload) {
     createdAt: new Date(),
     updatedAt: new Date(),
   });
-  await broadcastSyncEvent("global_user", { domain: "jobApplications", action: "create", id: result?._id || result?.insertedId });
+  await broadcastSyncEvent({ domain: "jobApplications", action: "create", id: result._id });
   return result;
 }
 
 async function updateJob(payload) {
-  if (!isValidId(payload._id)) {
-    return { acknowledged: false, modified: 0 };
-  }
-
   const updateFields = {};
   if (payload.company !== undefined) updateFields.company = payload.company;
   if (payload.position !== undefined) updateFields.position = payload.position;
@@ -78,19 +67,19 @@ async function updateJob(payload) {
   if (payload.stages !== undefined) {
     updateFields.stages = normalizeStages(payload.stages);
   }
-  updateFields.updatedAt = new Date();
+  updateFields.updatedAt = new Date().toISOString();
 
   const result = await jobApplicationsRepository.update(payload._id, updateFields);
-  await broadcastSyncEvent("global_user", { domain: "jobApplications", action: "update", id: payload._id });
+  if (result.modified === 0) throw new HttpError(404, "Job application not found");
+  await broadcastSyncEvent({ domain: "jobApplications", action: "update", id: payload._id });
   return result;
 }
 
 async function deleteJob(id) {
-  if (!isValidId(id)) {
-    return { acknowledged: false, deletedCount: 0 };
-  }
   const result = await jobApplicationsRepository.remove(id);
-  await broadcastSyncEvent("global_user", { domain: "jobApplications", action: "delete", id });
+  if (result.deletedCount > 0) {
+    await broadcastSyncEvent({ domain: "jobApplications", action: "delete", id });
+  }
   return result;
 }
 
@@ -101,6 +90,5 @@ module.exports = {
   deleteJob,
   isValidId,
   isValidStatus,
-  isValidDateString,
   STATUS_VALUES,
 };

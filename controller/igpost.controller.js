@@ -1,4 +1,3 @@
-const igPostEvents = require("../service/igpost.events");
 const igPostsRepository = require("../repositories/igPosts.repository.js");
 const userRepository = require("../repositories/user.repository.js");
 const { isValidId } = require("../repositories/repository.util.js");
@@ -144,30 +143,6 @@ async function getRandomPostByUsername(req, res) {
         return res.status(500).json({ message: error.message });
     }
 }
-
-async function streamIgPostsUpdates(req, res) {
-    try {
-        const userId = req.user?.userId;
-
-        if (!isValidId(userId)) {
-            return res.status(400).json({ message: "Invalid user" });
-        }
-
-        igPostEvents.registerIgPostsStream(userId, res);
-
-        req.on("close", () => {
-            if (!res.writableEnded) {
-                res.end();
-            }
-        });
-
-        return undefined;
-    } catch (error) {
-        console.log(error);
-        return res.status(500).json({ message: error.message });
-    }
-}
-
 
 async function downloadImages(req, res) {
     try {
@@ -414,4 +389,4 @@ async function searchByColor(req, res) {
     }
 }
 
-module.exports = { returnOneRandomPost, getIdolPosts, getNewestIdolPosts, getRandomPostByUsername, streamIgPostsUpdates, downloadImages, searchByColor };
+module.exports = { returnOneRandomPost, getIdolPosts, getNewestIdolPosts, getRandomPostByUsername, downloadImages, searchByColor };

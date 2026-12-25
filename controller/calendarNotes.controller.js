@@ -1,4 +1,5 @@
 const calendarNotesService = require("../service/calendarNotes.service.js");
+const { isValidDateString } = require("../shared/dates.js");
 
 async function listNotes(req, res, next) {
   try {
@@ -33,8 +34,12 @@ async function createNote(req, res, next) {
       return res.status(400).json({ error: "Title is required" });
     }
 
-    if (!date || !calendarNotesService.isValidDateString(date)) {
+    if (!date || !isValidDateString(date)) {
       return res.status(400).json({ error: "Valid date (YYYY-MM-DD) is required" });
+    }
+
+    if (body !== undefined && body !== null && typeof body !== "string") {
+      return res.status(400).json({ error: "Body must be a string" });
     }
 
     // Validate reminderAt if provided
@@ -74,7 +79,15 @@ async function updateNote(req, res, next) {
       return res.status(400).json({ error: "Valid _id is required" });
     }
 
-    if (date !== undefined && !calendarNotesService.isValidDateString(date)) {
+    if (title !== undefined && (typeof title !== "string" || !title.trim())) {
+      return res.status(400).json({ error: "Title is required" });
+    }
+
+    if (body !== undefined && typeof body !== "string") {
+      return res.status(400).json({ error: "Body must be a string" });
+    }
+
+    if (date !== undefined && !isValidDateString(date)) {
       return res.status(400).json({ error: "Invalid date format" });
     }
 

@@ -1,7 +1,7 @@
 const apify_api = require("../api/axiosInstance");
 const apify_client = require("../config/apify.client");
 const cloudinary = require("./cloudinary.controller");
-const igPostEvents = require("../service/igpost.events");
+const { broadcastSyncEvent } = require("../service/sync.service.js");
 const igUsernameService = require("../service/igusername.service");
 const apifyService = require("../service/apifyService");
 
@@ -76,11 +76,7 @@ async function runActor(req, res) {
     }
 
     if (result.insertedCount > 0 || (result.updatedCount ?? 0) > 0) {
-      igPostEvents.emitIgPostsUpdated(req.user?.userId, {
-        insertedCount: result.insertedCount,
-        updatedCount: result.updatedCount ?? 0,
-        username: result.usernames[0],
-      });
+      await broadcastSyncEvent({ domain: "igPosts", action: "update" });
     }
 
     return res.status(200).json({
@@ -126,11 +122,7 @@ async function refreshActors(req, res) {
     }
 
     if (scrapeResult.insertedCount > 0 || (scrapeResult.updatedCount ?? 0) > 0) {
-      igPostEvents.emitIgPostsUpdated(userId, {
-        insertedCount: scrapeResult.insertedCount,
-        updatedCount: scrapeResult.updatedCount ?? 0,
-        usernames: scrapeResult.usernames,
-      });
+      await broadcastSyncEvent({ domain: "igPosts", action: "update" });
     }
 
     return res.status(200).json({

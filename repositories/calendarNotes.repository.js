@@ -57,7 +57,10 @@ function toDynamoItem(doc) {
 }
 
 async function getAll() {
-  const items = await fetchAll(ScanCommand, { TableName: TABLES.calendarNotes });
+  const items = await fetchAll(ScanCommand, {
+    TableName: TABLES.calendarNotes,
+    ConsistentRead: true,
+  });
   return stripDerived(fromDynamoItems(items)).sort(byDateCreatedAtAsc);
 }
 

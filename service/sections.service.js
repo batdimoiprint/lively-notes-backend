@@ -1,29 +1,46 @@
 const sectionsRepository = require("../repositories/sections.repository.js");
+const notesRepository = require("../repositories/notes.repository.js");
 const { broadcastSyncEvent } = require("./sync.service.js");
-
-async function getAll() {
-  return sectionsRepository.getAll();
-}
+const { HttpError } = require("../shared/http-error.js");
 
 async function getAllWithNoteCounts() {
   return sectionsRepository.getAllWithNoteCounts();
 }
 
-async function createSection(payload) {
-  const result = await sectionsRepository.create(payload);
-  await broadcastSyncEvent("global_user", { domain: "sections", action: "create", id: payload?._id || payload?.id });
-  return result;
+async function createSection({ title, _id, order }) {
+  const sections = await sectionsRepository.getAll();
+  const section = await sectionsRepository.create({
+    _id: _id || title.toLowerCase().replace(/\s+/g, "-"),
+    title,
+    order: order ?? Math.max(-1, ...sections.map((other) => other.order ?? 0)) + 1,
+  });
+  if (!section) throw new HttpError(409, "A section with this name already exists");
+  await broadcastSyncEvent({ domain: "sections", action: "create", id: section._id });
+  return section;
+}
+
+async function moveNotesToDefault(sectionId) {
+  for (const noteId of await notesRepository.getIdsInSection(sectionId)) {
+    await notesRepository.moveToSection(noteId, "default");
+  }
 }
 
 async function deleteSection(id) {
+  await sectionsRepository.initializeDefaultSection();
+  await moveNotesToDefault(id);
   const result = await sectionsRepository.remove(id);
-  await broadcastSyncEvent("global_user", { domain: "sections", action: "delete", id });
+  if (result.deletedCount === 0) return result;
+  // No note can enter a section that is gone, so this second pass catches the
+  // last ones that arrived during the first.
+  await moveNotesToDefault(id);
+  await broadcastSyncEvent({ domain: "notes", action: "update" });
   return result;
 }
 
-async function updateSection(payload) {
-  const result = await sectionsRepository.update(payload);
-  await broadcastSyncEvent("global_user", { domain: "sections", action: "update", id: payload?._id || payload?.id });
+async function updateSection({ _id, title, order }) {
+  const result = await sectionsRepository.update({ _id, title, order });
+  if (result.modified === 0) throw new HttpError(404, "Section not found");
+  await broadcastSyncEvent({ domain: "sections", action: "update", id: _id });
   return result;
 }
 
@@ -33,12 +50,11 @@ async function initializeDefaultSection() {
 
 async function updateOrder(orderedIds) {
   const result = await sectionsRepository.updateOrder(orderedIds);
-  await broadcastSyncEvent("global_user", { domain: "sections", action: "reorder" });
+  await broadcastSyncEvent({ domain: "sections", action: "reorder" });
   return result;
 }
 
 module.exports = {
-  getAll,
   getAllWithNoteCounts,
   createSection,
   deleteSection,
