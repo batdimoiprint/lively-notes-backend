@@ -137,11 +137,11 @@ if [ "$INTEGRATION" = None ]; then
     --query IntegrationId --output text)
 fi
 
+# jq instead of --query: with text output, the CLI runs a query once per page.
+routes() { aws apigatewayv2 get-routes --api-id "$1" --output json; }
+
 add_route() { # API id, route key, integration id
-  local found
-  found=$(aws apigatewayv2 get-routes --api-id "$1" \
-    --query "Items[?RouteKey=='$2'].RouteId | [0]" --output text)
-  if [ "$found" = None ]; then
+  if ! routes "$1" | jq -e --arg key "$2" 'any(.Items[]; .RouteKey == $key)' >/dev/null; then
     aws apigatewayv2 create-route --api-id "$1" --route-key "$2" \
       --target "integrations/$3" >/dev/null
   fi
@@ -176,8 +176,7 @@ put_policy lively-content-role lively-eden-entries '{
   "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Scan"],
   "Resource": "'$(table_arn "$EDEN")'"
 }'
-CONTENT=$(aws apigatewayv2 get-routes --api-id "$HTTP_API" \
-  --query "Items[?RouteKey=='ANY /api/notes'].Target | [0]" --output text)
+CONTENT=$(routes "$HTTP_API" | jq -r '.Items[] | select(.RouteKey == "ANY /api/notes").Target')
 for route in 'ANY /api/vault/{proxy+}' 'ANY /api/eden' 'ANY /api/eden/{proxy+}'; do
   add_route "$HTTP_API" "$route" "${CONTENT#integrations/}"
 done
