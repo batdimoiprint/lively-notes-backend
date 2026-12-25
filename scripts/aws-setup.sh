@@ -29,6 +29,15 @@ put_policy() { # role, policy name, statements
     --policy-document "{\"Version\": \"2012-10-17\", \"Statement\": [$3]}"
 }
 
+# A new table or role takes some seconds until other calls accept it.
+retry() {
+  for attempt in 1 2 3 4 5 6; do
+    "$@" >/dev/null && return
+    sleep 5
+  done
+  return 1
+}
+
 add_table() { # table name; its key is "id"
   aws dynamodb describe-table --table-name "$1" >/dev/null 2>&1 && return
   aws dynamodb create-table --table-name "$1" --billing-mode PAY_PER_REQUEST \
@@ -46,8 +55,8 @@ if [ "$(aws dynamodb describe-time-to-live --table-name "$CONNECTIONS" \
     --time-to-live-specification Enabled=true,AttributeName=expiresAt >/dev/null
 fi
 add_table "$EDEN"
-aws dynamodb update-continuous-backups --table-name "$EDEN" \
-  --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true >/dev/null
+retry aws dynamodb update-continuous-backups --table-name "$EDEN" \
+  --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true
 
 echo "WebSocket API: $SOCKET_API"
 SOCKET_API_ID=$(aws apigatewayv2 get-apis \
@@ -106,16 +115,11 @@ if ! aws lambda get-function --function-name "$SOCKET_FN" >/dev/null 2>&1; then
   mkdir "$WORK/lambda"
   echo 'export const handler = async () => ({ statusCode: 503 });' >"$WORK/lambda/socket.mjs"
   (cd "$WORK" && zip -qr placeholder.zip lambda)
-  # A new role takes some seconds until Lambda accepts it.
-  for attempt in 1 2 3 4 5 6; do
-    aws lambda create-function --function-name "$SOCKET_FN" --runtime nodejs22.x \
-      --handler lambda/socket.handler --memory-size 256 --timeout 30 \
-      --role "arn:aws:iam::$ACCOUNT:role/$SOCKET_ROLE" --zip-file "fileb://$WORK/placeholder.zip" \
-      --environment 'Variables={NODE_ENV=production,SSM_SECRETS_PATH=/lively-notes/prod}' \
-      --tags project=lively-notes >/dev/null && break
-    [ "$attempt" -lt 6 ] || exit 1
-    sleep 5
-  done
+  retry aws lambda create-function --function-name "$SOCKET_FN" --runtime nodejs22.x \
+    --handler lambda/socket.handler --memory-size 256 --timeout 30 \
+    --role "arn:aws:iam::$ACCOUNT:role/$SOCKET_ROLE" --zip-file "fileb://$WORK/placeholder.zip" \
+    --environment 'Variables={NODE_ENV=production,SSM_SECRETS_PATH=/lively-notes/prod}' \
+    --tags project=lively-notes
   aws lambda wait function-active-v2 --function-name "$SOCKET_FN"
 fi
 aws lambda add-permission --function-name "$SOCKET_FN" --statement-id apigateway-invoke \
