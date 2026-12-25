@@ -22,6 +22,7 @@ const notesRouter = require("../routes/notes.routes.js");
 const sectionsRouter = require("../routes/sections.routes.js");
 const jobApplicationsRouter = require("../routes/jobApplications.routes.js");
 const vaultRouter = require("../routes/vault.routes.js");
+const edenEntriesRouter = require("../routes/edenEntries.routes.js");
 
 // Register Routes
 app.use(authJWT);
@@ -29,6 +30,7 @@ app.use(["/api/job-applications", "/job-applications"], jobApplicationsRouter);
 app.use(["/api/notes", "/notes"], notesRouter);
 app.use(["/api/sections", "/sections"], sectionsRouter);
 app.use(["/api/vault", "/vault"], vaultRouter);
+app.use(["/api/eden", "/eden"], edenEntriesRouter);
 
 registerErrorHandlers(app);
 

@@ -53,6 +53,27 @@ function build({ newId, passkeyHash }) {
     noteCount: orderBySection[id] ?? 0,
   }));
 
+  const edenEntries = [
+    [0, "- Moved the export to a queue\n- Reviewed two pull requests", "- Write the retry test\n- Pair on the login page", "None"],
+    [1, "Fixed the wrong time zone in reports", "- Move the export to a queue\n- Review pull requests", "Waiting for the staging database"],
+    [4, "- Planned the next two weeks\n- Cleaned up old feature flags", "Find out why reports show the wrong day", "None"],
+    [5, "Read the incident notes", "Plan the next two weeks with the team", "No access to the dashboard yet"],
+  ].map(([daysAgo, whatIdidLastWorkday, whatIWillDoToday, blockers]) => {
+    const date = dateOnly(-daysAgo);
+    const [year, month, day] = date.split("-").map(Number);
+    return {
+      id: `eden-task-${date}`,
+      title: `TASKS ${month}-${day}-${year % 100}`,
+      date,
+      whatIdidLastWorkday,
+      whatIWillDoToday,
+      blockers,
+      notes: "",
+      createdAt: iso(daysAgo),
+      updatedAt: iso(daysAgo),
+    };
+  });
+
   const todos = [
     ["Reply to the landlord about the window", false],
     ["Buy AA batteries", false],
@@ -142,6 +163,7 @@ function build({ newId, passkeyHash }) {
 
   return {
     tables: {
+      edenEntries,
       sections,
       notes,
       todos,

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Creates what the realtime and vault features need on AWS: the WebSocket API
-# with its function and connection list, the vault route, and the permissions.
+# Creates what the realtime, vault, and EDEN features need on AWS: the WebSocket
+# API with its function and connection list, the EDEN table, the routes, and the
+# permissions.
 #
 #   AWS_PROFILE=<admin profile> scripts/aws-setup.sh
 #
@@ -14,6 +15,7 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 HTTP_API=1ai6l6vwae
 VAULT_BUCKET=batdimoiprint-memory-vault
 CONNECTIONS=lively-notes-socket-connections
+EDEN=lively-notes-eden-entries
 SOCKET_ROLE=lively-socket-role
 SOCKET_FN=lively-socket-fn
 SOCKET_API=lively-notes-realtime
@@ -27,16 +29,25 @@ put_policy() { # role, policy name, statements
     --policy-document "{\"Version\": \"2012-10-17\", \"Statement\": [$3]}"
 }
 
-echo "Connection list: $CONNECTIONS"
-if ! aws dynamodb describe-table --table-name "$CONNECTIONS" >/dev/null 2>&1; then
-  aws dynamodb create-table --table-name "$CONNECTIONS" --billing-mode PAY_PER_REQUEST \
+add_table() { # table name; its key is "id"
+  aws dynamodb describe-table --table-name "$1" >/dev/null 2>&1 && return
+  aws dynamodb create-table --table-name "$1" --billing-mode PAY_PER_REQUEST \
     --attribute-definitions AttributeName=id,AttributeType=S \
     --key-schema AttributeName=id,KeyType=HASH \
     --tags Key=project,Value=lively-notes >/dev/null
-  aws dynamodb wait table-exists --table-name "$CONNECTIONS"
+  aws dynamodb wait table-exists --table-name "$1"
+}
+
+echo "Tables: $CONNECTIONS, $EDEN"
+add_table "$CONNECTIONS"
+if [ "$(aws dynamodb describe-time-to-live --table-name "$CONNECTIONS" \
+  --query TimeToLiveDescription.TimeToLiveStatus --output text)" = DISABLED ]; then
   aws dynamodb update-time-to-live --table-name "$CONNECTIONS" \
     --time-to-live-specification Enabled=true,AttributeName=expiresAt >/dev/null
 fi
+add_table "$EDEN"
+aws dynamodb update-continuous-backups --table-name "$EDEN" \
+  --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true >/dev/null
 
 echo "WebSocket API: $SOCKET_API"
 SOCKET_API_ID=$(aws apigatewayv2 get-apis \
@@ -146,7 +157,7 @@ for role in lively-content-role lively-todos-role lively-calendar-role lively-re
   put_policy "$role" lively-sync-state "$SYNC_STATE"
 done
 
-echo "Vault: /api/vault"
+echo "Vault and EDEN: /api/vault, /api/eden"
 put_policy lively-content-role lively-vault-read '{
   "Effect": "Allow",
   "Action": "s3:ListBucket",
@@ -156,9 +167,16 @@ put_policy lively-content-role lively-vault-read '{
   "Action": "s3:GetObject",
   "Resource": "arn:aws:s3:::'$VAULT_BUCKET'/*"
 }'
+put_policy lively-content-role lively-eden-entries '{
+  "Effect": "Allow",
+  "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Scan"],
+  "Resource": "'$(table_arn "$EDEN")'"
+}'
 CONTENT=$(aws apigatewayv2 get-routes --api-id "$HTTP_API" \
   --query "Items[?RouteKey=='ANY /api/notes'].Target | [0]" --output text)
-add_route "$HTTP_API" 'ANY /api/vault/{proxy+}' "${CONTENT#integrations/}"
+for route in 'ANY /api/vault/{proxy+}' 'ANY /api/eden' 'ANY /api/eden/{proxy+}'; do
+  add_route "$HTTP_API" "$route" "${CONTENT#integrations/}"
+done
 
 echo "Function settings"
 set_variables() { # function, JSON object with the variables to add

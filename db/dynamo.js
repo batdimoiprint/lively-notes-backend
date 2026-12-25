@@ -23,6 +23,7 @@ const TABLES = {
   pushSubscriptions: process.env.DDB_TABLE_PUSH_SUBSCRIPTIONS || "lively-notes-push-subscriptions",
   igPosts: process.env.DDB_TABLE_IG_POSTS || "lively-notes-ig-posts",
   user: process.env.DDB_TABLE_USER || "lively-notes-user",
+  edenEntries: process.env.DDB_TABLE_EDEN_ENTRIES || "lively-notes-eden-entries",
   socketConnections:
     process.env.DDB_TABLE_SOCKET_CONNECTIONS || "lively-notes-socket-connections",
 };

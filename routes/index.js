@@ -65,6 +65,10 @@ const registerRoutes = (app) => {
   const pushRouter = require("./push.routes.js");
   app.use(["/api/push", "/push"], authJWT, pushRouter);
 
+  // EDEN Notebook Routes
+  const edenEntriesRouter = require("./edenEntries.routes.js");
+  app.use(["/api/eden", "/eden"], authJWT, edenEntriesRouter);
+
   // Memory Vault Routes
   const vaultRouter = require("./vault.routes.js");
   app.use(["/api/vault", "/vault"], authJWT, vaultRouter);

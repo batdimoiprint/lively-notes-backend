@@ -61,6 +61,7 @@ const KEYS = {
   pushSubscriptions: { hash: "endpoint" },
   igPosts: { hash: "url", indexes: { "owner-createdAt-index": ["ownerUsername", "createdAt"] } },
   user: { hash: "id" },
+  edenEntries: { hash: "id" },
   socketConnections: { hash: "id" },
 };
 // Real devices would get duplicate reminders from the local loop, and real
@@ -154,9 +155,13 @@ async function copy() {
     const items = [];
     let ExclusiveStartKey;
     do {
-      const page = await live.send(
-        new ScanCommand({ TableName: TABLES[domain], ExclusiveStartKey })
-      );
+      const page = await live
+        .send(new ScanCommand({ TableName: TABLES[domain], ExclusiveStartKey }))
+        .catch((err) => {
+          if (err.name !== "ResourceNotFoundException") throw err;
+          console.log(`${domain}: no live table yet`);
+          return {};
+        });
       items.push(...(page.Items || []));
       ExclusiveStartKey = page.LastEvaluatedKey;
     } while (ExclusiveStartKey);
