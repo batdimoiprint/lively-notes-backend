@@ -1,5 +1,5 @@
 const apify_api = require("../api/axiosInstance");
-const apify_client = require("../config/apify.client");
+const { getApifyClient } = require("../config/apify.client");
 const cloudinary = require("./cloudinary.controller");
 const { broadcastSyncEvent } = require("../service/sync.service.js");
 const igUsernameService = require("../service/igusername.service");
@@ -27,7 +27,7 @@ async function getScrappedPictures(req, res) {
 
 async function getActorInfo(req, res) {
   try {
-    const actor = await apify_client.actor("apify/instagram-scraper").get();
+    const actor = await getApifyClient().actor("apify/instagram-scraper").get();
     res.status(200).json(actor);
     console.log(actor); // Get actor metadata
   } catch (error) {
@@ -121,7 +121,7 @@ async function refreshActors(req, res) {
 
 async function getDataset(req, res) {
   try {
-    const { items } = await apify_client.dataset(req.body.runID).listItems();
+    const { items } = await getApifyClient().dataset(req.body.runID).listItems();
     // console.log(items);
     res.status(200).json({ items });
   } catch (error) {

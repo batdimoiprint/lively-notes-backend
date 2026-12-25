@@ -2,7 +2,6 @@ const igPostsRepository = require("../repositories/igPosts.repository.js");
 const userRepository = require("../repositories/user.repository.js");
 const { isValidId } = require("../repositories/repository.util.js");
 const axios = require("axios");
-const JSZip = require("jszip");
 
 async function returnOneRandomPost(req, res) {
     try {
@@ -170,6 +169,7 @@ async function downloadImages(req, res) {
         }
 
         // Multiple images - create ZIP
+        const JSZip = require("jszip");
         const zip = new JSZip();
 
         for (let i = 0; i < publicIds.length; i++) {

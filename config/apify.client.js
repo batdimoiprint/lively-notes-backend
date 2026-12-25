@@ -1,8 +1,13 @@
-// config/apify.client.js
-const { ApifyClient } = require('apify-client');
+let client;
 
-const apify_client = new ApifyClient({
-    token: process.env.APIFY_PAT,
-});
+// Loaded on first use, because the package is large and most requests never
+// scrape.
+function getApifyClient() {
+    if (!client) {
+        const { ApifyClient } = require('apify-client');
+        client = new ApifyClient({ token: process.env.APIFY_PAT });
+    }
+    return client;
+}
 
-module.exports = apify_client;
+module.exports = { getApifyClient };

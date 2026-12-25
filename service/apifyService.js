@@ -2,7 +2,7 @@
 // controller (controller/apify.controller.js) and the EventBridge cron
 // (lambda.js → refreshAllUsers) both call scrapeAndStoreUsernames — the logic
 // used to be duplicated across both files.
-const apify_client = require("../config/apify.client");
+const { getApifyClient } = require("../config/apify.client");
 const cloudinary = require("../controller/cloudinary.controller");
 const { broadcastSyncEvent } = require("./sync.service.js");
 const igUsernameService = require("./igusername.service");
@@ -18,7 +18,7 @@ function buildInstagramProfileUrl(username) {
 async function runInstagramActor(usernames, options = {}) {
   const urls = usernames.map(buildInstagramProfileUrl);
 
-  return apify_client.actor(APIFY_ACTOR_ID).call({
+  return getApifyClient().actor(APIFY_ACTOR_ID).call({
     addParentData: false,
     directUrls: urls,
     onlyPostsNewerThan: options.onlyPostsNewerThan ?? "1 week",
@@ -29,7 +29,7 @@ async function runInstagramActor(usernames, options = {}) {
 }
 
 async function getActorItems(datasetId) {
-  const { items = [] } = await apify_client.dataset(datasetId).listItems();
+  const { items = [] } = await getApifyClient().dataset(datasetId).listItems();
   return items;
 }
 
