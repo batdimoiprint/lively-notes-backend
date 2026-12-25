@@ -12,7 +12,11 @@ function stripIds(payload) {
 
 async function getSettings() {
   const { Item } = await docClient.send(
-    new GetCommand({ TableName: TABLES.settings, Key: { id: SETTINGS_ID } })
+    new GetCommand({
+      TableName: TABLES.settings,
+      Key: { id: SETTINGS_ID },
+      ConsistentRead: true,
+    })
   );
   // The API contract is an array.
   return Item ? [fromDynamoItem(Item)] : [];

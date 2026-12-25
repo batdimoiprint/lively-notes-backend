@@ -1,4 +1,5 @@
 const jobApplicationsService = require("../service/jobApplications.service.js");
+const { isValidDateString } = require("../shared/dates.js");
 
 function isNonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
@@ -57,7 +58,7 @@ async function createJob(req, res, next) {
     if (!isNonEmptyString(position)) {
       return res.status(400).json({ error: "Position is required" });
     }
-    if (!dateApplied || !jobApplicationsService.isValidDateString(dateApplied)) {
+    if (!dateApplied || !isValidDateString(dateApplied)) {
       return res.status(400).json({ error: "Valid dateApplied (YYYY-MM-DD) is required" });
     }
     if (!isOptionalPositiveInteger(preferredRank)) {
@@ -104,7 +105,7 @@ async function updateJob(req, res, next) {
     if (position !== undefined && !isNonEmptyString(position)) {
       return res.status(400).json({ error: "Position must be a non-empty string" });
     }
-    if (dateApplied !== undefined && !jobApplicationsService.isValidDateString(dateApplied)) {
+    if (dateApplied !== undefined && !isValidDateString(dateApplied)) {
       return res.status(400).json({ error: "Valid dateApplied (YYYY-MM-DD) is required" });
     }
     if (preferredRank !== undefined && !isOptionalPositiveInteger(preferredRank)) {

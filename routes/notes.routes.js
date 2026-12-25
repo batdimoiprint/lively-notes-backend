@@ -1,24 +1,21 @@
 const express = require("express");
 const notesController = require("../controller/notes.controller");
-const syncService = require("../service/sync.service");
 
 const router = express.Router();
 
-router.get(
-  ["/sync-status", "/sync/status", "/api/notes/sync-status", "/notes/sync-status"],
-  async (req, res) => {
-    const status = await syncService.getSyncStatus();
-    res.status(200).json(status);
-  }
-);
-
-router.get(
-  ["/sync-events", "/sync/events", "/api/notes/sync-events", "/notes/sync-events"],
-  (req, res) => {
-    const userId = req.user?.userId || req.user?.id || "global_user";
-    syncService.registerSyncStream(userId, res);
-  }
-);
+/**
+ * @swagger
+ * /api/notes/sync-status:
+ *   get:
+ *     tags:
+ *       - Notes
+ *     summary: Get the time of the last change
+ *     description: For clients that poll instead of using the realtime socket. Covers every domain, not only notes.
+ *     responses:
+ *       200:
+ *         description: Last change, with timestamp 0 when nothing changed yet
+ */
+router.get("/sync-status", notesController.getSyncStatus);
 
 /**
  * @swagger
@@ -66,6 +63,10 @@ router.get("/", notesController.listNotes);
  *           schema:
  *             type: object
  *             properties:
+ *               _id:
+ *                 type: string
+ *                 format: uuid
+ *                 description: Optional id made by the client. Sending it again returns the stored note.
  *               title:
  *                 type: string
  *                 example: "testing"
@@ -149,6 +150,9 @@ router.delete("/", notesController.deleteNote);
  *               body:
  *                 type: string
  *                 example: "Update Successful"
+ *               baseRevision:
+ *                 type: integer
+ *                 description: Revision the edit started from. Omit it to overwrite whatever is stored.
  *     responses:
  *       200:
  *         description: Note updated successfully
@@ -163,8 +167,15 @@ router.delete("/", notesController.deleteNote);
  *                 modified:
  *                   type: number
  *                   example: 1
+ *                 revision:
+ *                   type: integer
+ *                   example: 4
  *       400:
- *         description: Invalid ID format
+ *         description: Invalid ID format or nothing to update
+ *       404:
+ *         description: Note not found
+ *       409:
+ *         description: The note changed since baseRevision; `note` holds the stored version
  */
 router.patch("/", notesController.editNotes);
 
@@ -231,6 +242,8 @@ router.patch("/reorder", notesController.reorderNotes);
  *     responses:
  *       200:
  *         description: Note moved successfully
+ *       404:
+ *         description: Note or section not found
  */
 router.patch("/move-section", notesController.moveNoteToSection);
 

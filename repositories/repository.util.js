@@ -31,6 +31,10 @@ function buildSetExpression(fields) {
   return { names, values, expression: `SET ${sets.join(", ")}`, isEmpty: sets.length === 0 };
 }
 
+function isConditionFailure(err) {
+  return err.name === "ConditionalCheckFailedException";
+}
+
 // Resolves to false when the write's condition fails (the item is missing);
 // every other error propagates so the request fails instead of losing data.
 async function sendIfConditionHolds(command) {
@@ -38,11 +42,7 @@ async function sendIfConditionHolds(command) {
     await docClient.send(command);
     return true;
   } catch (err) {
-    const conditionFailed =
-      err.name === "ConditionalCheckFailedException" ||
-      (err.name === "TransactionCanceledException" &&
-        err.CancellationReasons?.some((r) => r.Code === "ConditionalCheckFailed"));
-    if (conditionFailed) return false;
+    if (isConditionFailure(err)) return false;
     throw err;
   }
 }
@@ -100,6 +100,7 @@ module.exports = {
   newId,
   isValidId,
   buildSetExpression,
+  isConditionFailure,
   sendIfConditionHolds,
   updateExisting,
   deleteItem,

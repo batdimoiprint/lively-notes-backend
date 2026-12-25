@@ -1,16 +1,10 @@
-const {
-  ScanCommand,
-  QueryCommand,
-  PutCommand,
-  UpdateCommand,
-} = require("@aws-sdk/lib-dynamodb");
+const { ScanCommand, PutCommand } = require("@aws-sdk/lib-dynamodb");
 const { docClient, TABLES, fetchAll } = require("../db/dynamo.js");
 const {
   sendIfConditionHolds,
   updateExisting,
   deleteItem,
   fromDynamoItems,
-  toIso,
 } = require("./repository.util.js");
 
 function byOrderAsc(a, b) {
@@ -18,7 +12,10 @@ function byOrderAsc(a, b) {
 }
 
 async function getAll() {
-  const items = await fetchAll(ScanCommand, { TableName: TABLES.sections });
+  const items = await fetchAll(ScanCommand, {
+    TableName: TABLES.sections,
+    ConsistentRead: true,
+  });
   return fromDynamoItems(items).sort(byOrderAsc);
 }
 
@@ -32,59 +29,20 @@ async function getAllWithNoteCounts() {
   }));
 }
 
-async function create(payload) {
-  const section = {
-    _id: payload._id || payload.title.toLowerCase().replace(/\s+/g, "-"),
-    title: payload.title,
-    order: payload.order || 0,
-    createdAt: new Date(),
-  };
-  const { _id, ...fields } = section;
-  // Fail on a duplicate id instead of overwriting the existing section.
-  await docClient.send(
+// Resolves to null when a section with this id already exists.
+async function create({ _id, title, order }) {
+  const section = { title, order, createdAt: new Date().toISOString(), noteCount: 0 };
+  const created = await sendIfConditionHolds(
     new PutCommand({
       TableName: TABLES.sections,
-      Item: {
-        id: _id,
-        ...fields,
-        createdAt: toIso(section.createdAt),
-        noteCount: 0,
-      },
+      Item: { id: _id, ...section },
       ConditionExpression: "attribute_not_exists(id)",
     })
   );
-
-  return section;
+  return created ? { _id, ...section } : null;
 }
 
 async function remove(id) {
-  // Orphaned notes cascade to the default section.
-  const notes = await fetchAll(QueryCommand, {
-    TableName: TABLES.notes,
-    IndexName: "sectionId-order-index",
-    KeyConditionExpression: "#sid = :sid",
-    ExpressionAttributeNames: { "#sid": "sectionId" },
-    ExpressionAttributeValues: { ":sid": id },
-  });
-
-  const moved = await Promise.all(
-    notes.map((note) =>
-      updateExisting(TABLES.notes, { id: note.id }, { sectionId: "default" })
-    )
-  );
-  const movedCount = moved.filter(Boolean).length;
-
-  if (movedCount > 0) {
-    await docClient.send(
-      new UpdateCommand({
-        TableName: TABLES.sections,
-        Key: { id: "default" },
-        UpdateExpression: "ADD noteCount :moved",
-        ExpressionAttributeValues: { ":moved": movedCount },
-      })
-    );
-  }
-
   return deleteItem(TABLES.sections, { id });
 }
 
@@ -115,7 +73,7 @@ async function initializeDefaultSection() {
         id: "default",
         title: "Notes",
         order: 0,
-        createdAt: toIso(new Date()),
+        createdAt: new Date().toISOString(),
         noteCount: 0,
       },
       ConditionExpression: "attribute_not_exists(id)",

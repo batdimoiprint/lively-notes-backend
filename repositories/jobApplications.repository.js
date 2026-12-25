@@ -1,14 +1,9 @@
-const {
-  ScanCommand,
-  GetCommand,
-  PutCommand,
-} = require("@aws-sdk/lib-dynamodb");
+const { ScanCommand, PutCommand } = require("@aws-sdk/lib-dynamodb");
 const { docClient, TABLES, fetchAll } = require("../db/dynamo.js");
 const {
   newId,
-  sendIfConditionHolds,
+  updateExisting,
   deleteItem,
-  fromDynamoItem,
   fromDynamoItems,
   toIso,
 } = require("./repository.util.js");
@@ -43,6 +38,7 @@ function toDynamoItem(doc) {
 async function getAll() {
   const items = await fetchAll(ScanCommand, {
     TableName: TABLES.jobApplications,
+    ConsistentRead: true,
   });
   return fromDynamoItems(items).sort(byDateAppliedDesc);
 }
@@ -58,24 +54,9 @@ async function create(job) {
 }
 
 async function update(id, updateFields) {
-  // Merge into the current item and replace it whole, so partial
-  // updates never touch embedded lists (stages) piecemeal.
-  const { Item } = await docClient.send(
-    new GetCommand({
-      TableName: TABLES.jobApplications,
-      Key: { id },
-      ConsistentRead: true,
-    })
-  );
-  if (!Item) return { acknowledged: true, modified: 0 };
-
-  const updated = await sendIfConditionHolds(
-    new PutCommand({
-      TableName: TABLES.jobApplications,
-      Item: toDynamoItem({ ...fromDynamoItem(Item), ...updateFields }),
-      ConditionExpression: "attribute_exists(id)",
-    })
-  );
+  // Sets only the given fields, so quick edits to different cells of one row
+  // cannot undo each other. Stages are replaced as a whole.
+  const updated = await updateExisting(TABLES.jobApplications, { id }, updateFields);
   return { acknowledged: true, modified: updated ? 1 : 0 };
 }
 

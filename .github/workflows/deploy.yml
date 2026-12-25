@@ -51,7 +51,7 @@ jobs:
 
       - name: Deploy to Lambda from S3
         run: |
-          for fn in lively-content-fn lively-auth-fn lively-settings-fn lively-todos-fn lively-calendar-fn lively-ig-fn lively-reminder-worker; do
+          for fn in lively-content-fn lively-auth-fn lively-settings-fn lively-todos-fn lively-calendar-fn lively-ig-fn lively-reminder-worker lively-socket-fn; do
             echo "Updating $fn..."
             aws lambda update-function-code \
               --function-name $fn \

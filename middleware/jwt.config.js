@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const {
   accessTokenCookieMaxAge,
@@ -26,14 +27,34 @@ function generateRefreshToken(payload) {
   });
 }
 
+// Browsers cannot send headers when opening a WebSocket, so the socket is opened
+// with a one-minute ticket in its URL. A separate key keeps a leaked ticket from
+// working as an access token.
+const SOCKET_TICKET_SECRET = crypto
+  .createHmac("sha256", JWT_ACCESS_SECRET)
+  .update("websocket-ticket")
+  .digest();
+
+function generateSocketTicket(userId) {
+  return jwt.sign({ userId }, SOCKET_TICKET_SECRET, { expiresIn: "60s" });
+}
+
+// Returns the ticket's payload, or null when it is missing or invalid.
+function verifySocketTicket(ticket) {
+  try {
+    return jwt.verify(ticket, SOCKET_TICKET_SECRET);
+  } catch {
+    return null;
+  }
+}
+
 async function authJWT(req, res, next) {
   if (req.method === "OPTIONS") {
     return next();
   }
   const authHeader = req.headers.authorization || req.headers.Authorization || "";
   const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.substring(7) : authHeader;
-  const queryToken = req.query?.token ? String(req.query.token) : "";
-  const access_token = req.cookies?.access_token || bearerToken || queryToken;
+  const access_token = req.cookies?.access_token || bearerToken;
   if (!access_token)
     return res.status(403).json({ message: "No Access Token" });
   try {
@@ -48,25 +69,6 @@ async function authJWT(req, res, next) {
   } catch (error) {
     res.status(401).json({ message: "Invalid Token" });
   }
-}
-
-async function optionalAuthJWT(req, res, next) {
-  if (req.method === "OPTIONS") {
-    return next();
-  }
-  const authHeader = req.headers.authorization || req.headers.Authorization || "";
-  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.substring(7) : authHeader;
-  const queryToken = req.query?.token ? String(req.query.token) : "";
-  const access_token = req.cookies?.access_token || bearerToken || queryToken;
-  if (access_token) {
-    try {
-      const user = await jwt.verify(access_token, JWT_ACCESS_SECRET);
-      req.user = user;
-    } catch (error) {
-      // Ignore invalid token in optional auth
-    }
-  }
-  next();
 }
 
 async function refreshJWT(req, res) {
@@ -112,10 +114,11 @@ function getTokenMaxAges() {
 
 module.exports = {
   authJWT,
-  optionalAuthJWT,
   refreshJWT,
   removeCookie,
   generateAccessToken,
   generateRefreshToken,
+  generateSocketTicket,
+  verifySocketTicket,
   getTokenMaxAges,
 };

@@ -40,36 +40,10 @@ const router = express.Router();
  *                   example: "Success"
  *       400:
  *         description: Wrong passkey or bad request
+ *       429:
+ *         description: Too many attempts; `Retry-After` holds the seconds to wait
  */
 router.post("/login", authController.login);
-
-/**
- * @swagger
- * /api/auth/register:
- *   post:
- *     tags:
- *       - Auth
- *     summary: Register a new user
- *     description: Register a new user with a passcode.
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - code
- *             properties:
- *               code:
- *                 type: string
- *                 example: "123456"
- *     responses:
- *       201:
- *         description: Registration successful
- *       400:
- *         description: Invalid input
- */
-router.post("/register", authController.register);
 
 /**
  * @swagger
@@ -98,6 +72,32 @@ router.post("/register", authController.register);
  *         description: No Access Token
  */
 router.get("/me", authJWT, authController.getMe);
+
+/**
+ * @swagger
+ * /api/auth/ws-ticket:
+ *   post:
+ *     tags:
+ *       - Auth
+ *     summary: Get a ticket that opens the realtime socket
+ *     description: The ticket is valid for 60 seconds. Connect to `url` (or `/ws` on the same origin when it is null) with `?ticket=`.
+ *     security:
+ *       - cookieAuth: []
+ *     responses:
+ *       200:
+ *         description: Ticket created
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 ticket:
+ *                   type: string
+ *                 url:
+ *                   type: string
+ *                   nullable: true
+ */
+router.post("/ws-ticket", authJWT, authController.createSocketTicket);
 
 /**
  * @swagger

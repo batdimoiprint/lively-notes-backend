@@ -3,6 +3,7 @@ const bcrypt = require("bcrypt");
 const {
   generateAccessToken,
   generateRefreshToken,
+  generateSocketTicket,
 } = require("../middleware/jwt.config.js");
 const {
   getAccessTokenCookieOptions,
@@ -10,50 +11,30 @@ const {
 } = require("../middleware/cookie.config.js");
 
 async function login(req, res) {
-  try {
-    const password = req.body;
-
-    if (!password) {
-      res.status(400).send();
-    } else {
-      // Single-tenant app: the one user row holds the hashed passkey.
-      const user = await userRepository.getFirstUser();
-
-      const isMatch =
-        user && (await bcrypt.compare(password.code, user.code));
-
-      if (!isMatch) {
-        res.status(400).send();
-      } else {
-        const userId = String(user._id);
-        const accessToken = generateAccessToken({ userId });
-        const refreshToken = generateRefreshToken({ userId });
-        res.cookie("access_token", accessToken, getAccessTokenCookieOptions());
-        res.cookie("refresh_token", refreshToken, getRefreshTokenCookieOptions());
-
-        res.status(200).json({ message: "Success" });
-      }
-    }
-  } catch (error) {
-    console.log(error);
-    throw error;
+  const { code } = req.body;
+  if (typeof code !== "string" || !code) {
+    return res.status(400).json({ error: "Code is required" });
   }
-}
 
-async function register(req, res) {
-  try {
-    if (!req) {
-      throw new Error("No Request");
-    }
-    const passkey = req.body.code;
-    const hashedPasskey = await bcrypt.hash(passkey, 12);
-    await userRepository.create({ code: hashedPasskey });
+  // Single-tenant app: the one user row holds the hashed passkey.
+  const user = await userRepository.getFirstUser();
+  if (!user) return res.status(400).json({ error: "Wrong code" });
 
-    res.status(201).send();
-  } catch (error) {
-    console.log(error);
-    throw error;
+  const waitSeconds = await userRepository.claimLoginAttempt(user._id);
+  if (waitSeconds > 0) {
+    res.set("Retry-After", String(waitSeconds));
+    return res.status(429).json({ error: "Too many attempts. Try again later." });
   }
+
+  if (!(await bcrypt.compare(code, user.code))) {
+    return res.status(400).json({ error: "Wrong code" });
+  }
+  await userRepository.clearLoginAttempts(user._id);
+
+  const userId = String(user._id);
+  res.cookie("access_token", generateAccessToken({ userId }), getAccessTokenCookieOptions());
+  res.cookie("refresh_token", generateRefreshToken({ userId }), getRefreshTokenCookieOptions());
+  res.status(200).json({ message: "Success" });
 }
 
 async function getMe(req, res) {
@@ -65,4 +46,13 @@ async function getMe(req, res) {
   }
 }
 
-module.exports = { register, login, getMe };
+// WS_URL is the API Gateway socket. Without it the client uses /ws on its own
+// origin, which the local server answers.
+function createSocketTicket(req, res) {
+  res.status(200).json({
+    ticket: generateSocketTicket(req.user.userId),
+    url: process.env.WS_URL || null,
+  });
+}
+
+module.exports = { login, getMe, createSocketTicket };

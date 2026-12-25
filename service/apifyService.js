@@ -4,7 +4,7 @@
 // used to be duplicated across both files.
 const apify_client = require("../config/apify.client");
 const cloudinary = require("../controller/cloudinary.controller");
-const igPostEvents = require("./igpost.events");
+const { broadcastSyncEvent } = require("./sync.service.js");
 const igUsernameService = require("./igusername.service");
 const igPostsRepository = require("../repositories/igPosts.repository.js");
 const userRepository = require("../repositories/user.repository.js");
@@ -50,6 +50,8 @@ function mapActorItems(items) {
       likesCount: item.likesCount,
       ownerUsername: item.ownerUsername,
       images: Array.isArray(item.images) ? item.images : [],
+      // Publication time, because the newest post is looked up by createdAt.
+      ...(Date.parse(item.timestamp) && { createdAt: new Date(item.timestamp).toISOString() }),
     }));
 }
 
@@ -226,11 +228,7 @@ async function refreshAllUsers() {
         }
 
         if (totalInsertedCount > 0 || totalUpdatedCount > 0) {
-          igPostEvents.emitIgPostsUpdated(userId, {
-            insertedCount: totalInsertedCount,
-            updatedCount: totalUpdatedCount,
-            usernames: refreshedUsernames,
-          });
+          await broadcastSyncEvent({ domain: "igPosts", action: "update" });
           console.log(`Success processing user ${userId}: inserted ${totalInsertedCount}, updated ${totalUpdatedCount} for ${refreshedUsernames.join(", ")}`);
         } else {
           console.log(`Processed user ${userId} but no new or updated posts.`);
@@ -248,6 +246,7 @@ async function refreshAllUsers() {
 }
 
 module.exports = {
+  mapActorItems,
   scrapeAndStoreUsernames,
   refreshAllUsers,
 };

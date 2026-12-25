@@ -11,11 +11,14 @@ async function listTodos(req, res, next) {
 
 async function createTodo(req, res, next) {
   try {
-    const { text } = req.body;
-    if (!text || !text.trim()) {
+    const { _id, text } = req.body;
+    if (_id !== undefined && !todosService.isValidId(_id)) {
+      return res.status(400).json({ error: "Invalid Format" });
+    }
+    if (typeof text !== "string" || !text.trim()) {
       return res.status(400).json({ error: "Text is required" });
     }
-    const todo = await todosService.createTodo({ text: text.trim() });
+    const todo = await todosService.createTodo({ _id, text: text.trim() });
     res.status(201).json(todo);
   } catch (err) {
     next(err);
@@ -44,13 +47,22 @@ async function deleteTodo(req, res, next) {
 
 async function updateTodo(req, res, next) {
   try {
-    const resourceId = req.body._id;
+    const { _id, text, completed } = req.body;
 
-    if (!todosService.isValidId(resourceId)) {
+    if (!todosService.isValidId(_id)) {
       return res.status(400).json({ error: "Invalid Format" });
     }
+    if (text === undefined && completed === undefined) {
+      return res.status(400).json({ error: "Nothing to update" });
+    }
+    if (text !== undefined && (typeof text !== "string" || !text.trim())) {
+      return res.status(400).json({ error: "Text is required" });
+    }
+    if (completed !== undefined && typeof completed !== "boolean") {
+      return res.status(400).json({ error: "completed must be true or false" });
+    }
 
-    const update = await todosService.updateTodo(req.body);
+    const update = await todosService.updateTodo({ _id, text: text?.trim(), completed });
     res.status(200).json(update);
   } catch (error) {
     next(error);

@@ -1,27 +1,22 @@
 const settingsRepository = require("../repositories/settings.repository.js");
+const { broadcastSyncEvent } = require("./sync.service.js");
 
 async function getSettings() {
-  try {
-    return await settingsRepository.getSettings();
-  } catch (error) {
-    throw new Error(error);
-  }
+  return settingsRepository.getSettings();
 }
 
 async function resetSettingsPost(payload) {
-  try {
-    return await settingsRepository.resetSettings(payload);
-  } catch (error) {
-    throw new Error(error);
-  }
+  const settings = await settingsRepository.resetSettings(payload);
+  await broadcastSyncEvent({ domain: "settings", action: "update" });
+  return settings;
 }
 
 async function patchSettings(payload) {
-  try {
-    return await settingsRepository.patchSettings(payload);
-  } catch (error) {
-    throw new Error(error);
+  const result = await settingsRepository.patchSettings(payload);
+  if (result.modified > 0) {
+    await broadcastSyncEvent({ domain: "settings", action: "update" });
   }
+  return result;
 }
 
 module.exports = {
