@@ -127,6 +127,13 @@ test("unknown routes answer 404 as JSON", async () => {
   assert.equal(data.error, "Route not found");
 });
 
+test("a failed Instagram fetch does not show the request behind it", async () => {
+  // Nothing answers at the sample APIFY_URL.
+  const res = await call("GET", "/api/apify");
+  assert.equal(res.status, 500);
+  assert.deepEqual(res.data, { error: "Internal Server Error" });
+});
+
 test("login is limited to five attempts, even in parallel", async () => {
   token = null;
   const login = (code) => call("POST", "/api/auth/login", { code });

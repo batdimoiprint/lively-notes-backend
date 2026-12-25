@@ -8,42 +8,21 @@ const apifyService = require("../service/apifyService");
 async function getScrappedPictures(req, res) {
   // TODO:  add validation for date ranges of fetch so no same content will be uploaded
   // Each scrapping is every monday
-  try {
-    const apify = await apify_api.get(
-      `/datasets/h9ofgfAhb0tFXKlzt/items?token=${process.env.APIFY_PAT}`,
-    );
-    const sanaImageArray = apify.data[0]["images"];
-    sanaImageArray.forEach(async (element) => {
-      const imagesData = {
-        image: element,
-        folder: "Sana",
-      };
-      await cloudinary.uploadScrappedPictures(imagesData);
-    });
+  // The token goes in a header: an address ends up in error messages and logs.
+  const { data } = await apify_api.get("/datasets/h9ofgfAhb0tFXKlzt/items", {
+    headers: { Authorization: `Bearer ${process.env.APIFY_PAT}` },
+  });
+  const folders = ["Sana", "Momo", "Liz"];
+  // Lambda stops when the answer is sent, so the uploads have to end before it.
+  await Promise.all(
+    folders.flatMap((folder, index) =>
+      (data[index]?.images ?? []).map((image) =>
+        cloudinary.uploadScrappedPictures({ image, folder }),
+      ),
+    ),
+  );
 
-    const momoImageArray = apify.data[1]["images"];
-    momoImageArray.forEach(async (element) => {
-      const imagesData = {
-        image: element,
-        folder: "Momo",
-      };
-      await cloudinary.uploadScrappedPictures(imagesData);
-    });
-
-    const lizImageArray = apify.data[2]["images"];
-    lizImageArray.forEach(async (element) => {
-      const imagesData = {
-        image: element,
-        folder: "Liz",
-      };
-      await cloudinary.uploadScrappedPictures(imagesData);
-    });
-
-    res.status(200).json({ message: "Images Stored All to sana only for now" });
-  } catch (error) {
-    res.status(500).json({ error });
-    throw error;
-  }
+  res.status(200).json({ message: "Images Stored All to sana only for now" });
 }
 
 async function getActorInfo(req, res) {
