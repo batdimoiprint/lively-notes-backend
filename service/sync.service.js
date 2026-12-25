@@ -1,6 +1,4 @@
-const client = require("../db/db.js");
-const myDB = client.db("livelydesktopnotes");
-const syncCollection = myDB.collection("sync_state");
+const syncStateRepository = require("../repositories/syncState.repository.js");
 
 const connectionsByUserId = new Map();
 let memoryLastEventTimestamp = Date.now();
@@ -68,15 +66,11 @@ async function broadcastSyncEvent(userId, { domain, action, id }) {
   memoryLastEventTimestamp = now;
   memoryLastEvent = event;
 
-  // Persist to MongoDB synchronously before Lambda freezes event loop
+  // Persist synchronously before Lambda freezes event loop
   try {
-    await syncCollection.updateOne(
-      { _id: "global_sync_state" },
-      { $set: { lastEventTimestamp: now, lastEvent: event } },
-      { upsert: true }
-    );
+    await syncStateRepository.save({ lastEventTimestamp: now, lastEvent: event });
   } catch (err) {
-    console.error("Failed to persist sync state to MongoDB:", err);
+    console.error("Failed to persist sync state:", err);
   }
 
   let broadcastedCount = 0;
@@ -94,7 +88,7 @@ async function broadcastSyncEvent(userId, { domain, action, id }) {
 
 async function getSyncStatus() {
   try {
-    const doc = await syncCollection.findOne({ _id: "global_sync_state" });
+    const doc = await syncStateRepository.get();
     if (doc && doc.lastEventTimestamp) {
       return {
         lastEventTimestamp: Math.max(memoryLastEventTimestamp, doc.lastEventTimestamp),
@@ -103,6 +97,7 @@ async function getSyncStatus() {
     }
   } catch (err) {
     // Fallback to in-memory status
+    console.error("Failed to read sync state:", err);
   }
   return {
     lastEventTimestamp: memoryLastEventTimestamp,

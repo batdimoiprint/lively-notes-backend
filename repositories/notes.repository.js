@@ -1,55 +1,57 @@
-const client = require("../db/db.js");
 const {
   ScanCommand,
   QueryCommand,
-  UpdateCommand,
+  GetCommand,
   TransactWriteCommand,
 } = require("@aws-sdk/lib-dynamodb");
-const { docClient, TABLES } = require("../db/dynamo.js");
+const { docClient, TABLES, fetchAll } = require("../db/dynamo.js");
 const {
-  readsFromDynamo,
   newId,
-  toMongoId,
-  bestEffortDynamo,
+  buildSetExpression,
+  sendIfConditionHolds,
+  updateExisting,
   fromDynamoItems,
   toIso,
 } = require("./repository.util.js");
 
-const myDB = client.db("livelydesktopnotes");
-const notesCollection = myDB.collection("notes");
-
-// Mongo sorts docs missing "order" first on {order: 1}; mirror that when
-// sorting Dynamo scans client-side.
+// Notes missing "order" sort first.
 function byOrderAsc(a, b) {
   return (a.order ?? -Infinity) - (b.order ?? -Infinity);
 }
 
 async function getAll() {
-  if (readsFromDynamo()) {
-    const { Items } = await docClient.send(
-      new ScanCommand({ TableName: TABLES.notes })
-    );
-    return fromDynamoItems(Items).sort(byOrderAsc);
-  }
-  const cursor = notesCollection.find({}).sort({ order: 1 });
-  return cursor.toArray();
+  const items = await fetchAll(ScanCommand, { TableName: TABLES.notes });
+  return fromDynamoItems(items).sort(byOrderAsc);
 }
 
 async function getBySection(sectionId) {
-  if (readsFromDynamo()) {
-    const { Items } = await docClient.send(
-      new QueryCommand({
-        TableName: TABLES.notes,
-        IndexName: "sectionId-order-index",
-        KeyConditionExpression: "#sid = :sid",
-        ExpressionAttributeNames: { "#sid": "sectionId" },
-        ExpressionAttributeValues: { ":sid": sectionId },
-      })
-    );
-    return fromDynamoItems(Items);
-  }
-  const cursor = notesCollection.find({ sectionId }).sort({ order: 1 });
-  return cursor.toArray();
+  const items = await fetchAll(QueryCommand, {
+    TableName: TABLES.notes,
+    IndexName: "sectionId-order-index",
+    KeyConditionExpression: "#sid = :sid",
+    ExpressionAttributeNames: { "#sid": "sectionId" },
+    ExpressionAttributeValues: { ":sid": sectionId },
+  });
+  return fromDynamoItems(items);
+}
+
+// Undefined when the note does not exist.
+async function getSectionId(id) {
+  const { Item } = await docClient.send(
+    new GetCommand({ TableName: TABLES.notes, Key: { id }, ConsistentRead: true })
+  );
+  return Item && (Item.sectionId || "default");
+}
+
+function noteCountUpdate(sectionId, delta) {
+  return {
+    Update: {
+      TableName: TABLES.sections,
+      Key: { id: sectionId },
+      UpdateExpression: "ADD noteCount :delta",
+      ExpressionAttributeValues: { ":delta": delta },
+    },
+  };
 }
 
 async function search(query) {
@@ -70,82 +72,42 @@ async function create(payload) {
     title: payload.title,
     body: payload.body,
     sectionId: payload.sectionId || "default",
-    // New notes sort to the top, matching Mongo's missing-order behavior.
+    // New notes sort to the top, like notes missing an order.
     order: -1,
     createdAt: new Date(),
   };
 
-  await notesCollection.insertOne({ _id, ...note });
-
-  // The section's noteCount is a maintained counter in DynamoDB (replaces the
-  // Mongo $lookup aggregation), so note create/delete/move must adjust it.
-  await bestEffortDynamo("notes.create", () =>
-    docClient.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            Put: {
-              TableName: TABLES.notes,
-              Item: { id: _id, ...note, createdAt: toIso(note.createdAt) },
-            },
+  // The section's noteCount is a maintained counter, so note
+  // create/delete/move must adjust it in the same transaction.
+  await docClient.send(
+    new TransactWriteCommand({
+      TransactItems: [
+        {
+          Put: {
+            TableName: TABLES.notes,
+            Item: { id: _id, ...note, createdAt: toIso(note.createdAt) },
           },
-          {
-            Update: {
-              TableName: TABLES.sections,
-              Key: { id: note.sectionId },
-              UpdateExpression: "ADD noteCount :one",
-              ExpressionAttributeValues: { ":one": 1 },
-            },
-          },
-        ],
-      })
-    )
+        },
+        noteCountUpdate(note.sectionId, 1),
+      ],
+    })
   );
 
   return { _id, ...note };
 }
 
-function buildSetExpression(fields) {
-  const names = {};
-  const values = {};
-  const sets = [];
-  Object.entries(fields).forEach(([key, value], i) => {
-    names[`#f${i}`] = key;
-    values[`:v${i}`] = value;
-    sets.push(`#f${i} = :v${i}`);
-  });
-  return { names, values, expression: `SET ${sets.join(", ")}` };
-}
-
 async function update(id, fields) {
-  // Read the current sectionId first (from the authoritative store) so a
-  // section move can adjust both sections' noteCount counters in DynamoDB.
-  let previousSectionId = null;
   if (fields.sectionId !== undefined) {
-    const current = await notesCollection.findOne(
-      { _id: toMongoId(id) },
-      { projection: { sectionId: 1 } }
-    );
-    previousSectionId = current ? current.sectionId || "default" : null;
-  }
+    const previousSectionId = await getSectionId(id);
+    if (previousSectionId === undefined) {
+      return { acknowledged: true, modified: 0 };
+    }
 
-  const result = await notesCollection.updateOne(
-    { _id: toMongoId(id) },
-    { $set: fields }
-  );
-
-  await bestEffortDynamo("notes.update", async () => {
-    const { names, values, expression } = buildSetExpression(fields);
-    const movingSections =
-      fields.sectionId !== undefined &&
-      previousSectionId !== null &&
-      previousSectionId !== fields.sectionId;
-
-    if (movingSections) {
+    if (previousSectionId !== fields.sectionId) {
       // Condition on the note existing so the counters only shift when the
-      // note item is actually updated; a missing item fails the whole
-      // transaction and is reconciled by the backfill instead.
-      await docClient.send(
+      // note item is actually updated.
+      const { names, values, expression } = buildSetExpression(fields);
+      const moved = await sendIfConditionHolds(
         new TransactWriteCommand({
           TransactItems: [
             {
@@ -158,123 +120,49 @@ async function update(id, fields) {
                 ExpressionAttributeValues: values,
               },
             },
-            {
-              Update: {
-                TableName: TABLES.sections,
-                Key: { id: previousSectionId },
-                UpdateExpression: "ADD noteCount :minus",
-                ExpressionAttributeValues: { ":minus": -1 },
-              },
-            },
-            {
-              Update: {
-                TableName: TABLES.sections,
-                Key: { id: fields.sectionId },
-                UpdateExpression: "ADD noteCount :plus",
-                ExpressionAttributeValues: { ":plus": 1 },
-              },
-            },
+            noteCountUpdate(previousSectionId, -1),
+            noteCountUpdate(fields.sectionId, 1),
           ],
         })
       );
-    } else {
-      await docClient.send(
-        new UpdateCommand({
-          TableName: TABLES.notes,
-          Key: { id },
-          UpdateExpression: expression,
-          ConditionExpression: "attribute_exists(id)",
-          ExpressionAttributeNames: names,
-          ExpressionAttributeValues: values,
-        })
-      );
+      return { acknowledged: true, modified: moved ? 1 : 0 };
     }
-  });
+  }
 
-  return {
-    acknowledged: result.acknowledged,
-    modified: result.modifiedCount,
-  };
+  const updated = await updateExisting(TABLES.notes, { id }, fields);
+  return { acknowledged: true, modified: updated ? 1 : 0 };
 }
 
 async function remove(id) {
-  const current = await notesCollection.findOne(
-    { _id: toMongoId(id) },
-    { projection: { sectionId: 1 } }
-  );
-
-  const result = await notesCollection.deleteOne({ _id: toMongoId(id) });
-
-  if (result.deletedCount > 0) {
-    const sectionId = current ? current.sectionId || "default" : "default";
-    await bestEffortDynamo("notes.remove", () =>
-      docClient.send(
-        new TransactWriteCommand({
-          TransactItems: [
-            {
-              Delete: {
-                TableName: TABLES.notes,
-                Key: { id },
-                ConditionExpression: "attribute_exists(id)",
-              },
-            },
-            {
-              Update: {
-                TableName: TABLES.sections,
-                Key: { id: sectionId },
-                UpdateExpression: "ADD noteCount :minus",
-                ExpressionAttributeValues: { ":minus": -1 },
-              },
-            },
-          ],
-        })
-      )
-    );
+  const sectionId = await getSectionId(id);
+  if (sectionId === undefined) {
+    return { acknowledged: true, deletedCount: 0 };
   }
 
-  return {
-    acknowledged: result.acknowledged,
-    deletedCount: result.deletedCount,
-  };
+  const removed = await sendIfConditionHolds(
+    new TransactWriteCommand({
+      TransactItems: [
+        {
+          Delete: {
+            TableName: TABLES.notes,
+            Key: { id },
+            ConditionExpression: "attribute_exists(id)",
+          },
+        },
+        noteCountUpdate(sectionId, -1),
+      ],
+    })
+  );
+  return { acknowledged: true, deletedCount: removed ? 1 : 0 };
 }
 
 async function updateOrder(orderedIds) {
-  const bulkOps = orderedIds.map((id, index) => ({
-    updateOne: {
-      filter: { _id: toMongoId(id) },
-      update: { $set: { order: index } },
-    },
-  }));
-  const result = await notesCollection.bulkWrite(bulkOps);
-
-  await bestEffortDynamo("notes.updateOrder", () =>
-    Promise.all(
-      orderedIds.map((id, index) =>
-        docClient
-          .send(
-            new UpdateCommand({
-              TableName: TABLES.notes,
-              Key: { id },
-              UpdateExpression: "SET #o = :o",
-              ConditionExpression: "attribute_exists(id)",
-              ExpressionAttributeNames: { "#o": "order" },
-              ExpressionAttributeValues: { ":o": index },
-            })
-          )
-          .catch((err) => {
-            console.error(
-              `[dynamo-write-failed] notes.updateOrder(${id}):`,
-              err.message
-            );
-          })
-      )
+  const results = await Promise.all(
+    orderedIds.map((id, index) =>
+      updateExisting(TABLES.notes, { id }, { order: index })
     )
   );
-
-  return {
-    acknowledged: result.ok === 1,
-    modified: result.modifiedCount,
-  };
+  return { acknowledged: true, modified: results.filter(Boolean).length };
 }
 
 module.exports = {

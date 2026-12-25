@@ -1,21 +1,17 @@
-const client = require("../db/db.js");
 const {
   ScanCommand,
+  GetCommand,
   PutCommand,
-  DeleteCommand,
 } = require("@aws-sdk/lib-dynamodb");
-const { docClient, TABLES } = require("../db/dynamo.js");
+const { docClient, TABLES, fetchAll } = require("../db/dynamo.js");
 const {
-  readsFromDynamo,
   newId,
-  toMongoId,
-  bestEffortDynamo,
+  sendIfConditionHolds,
+  deleteItem,
+  fromDynamoItem,
   fromDynamoItems,
   toIso,
 } = require("./repository.util.js");
-
-const myDB = client.db("livelydesktopnotes");
-const jobApplicationsCollection = myDB.collection("jobApplications");
 
 // No GSIs on this table: job applications are a small, full-list domain, so
 // reads are a plain scan sorted in memory, and no derived attributes exist.
@@ -45,79 +41,46 @@ function toDynamoItem(doc) {
 }
 
 async function getAll() {
-  if (readsFromDynamo()) {
-    const { Items } = await docClient.send(
-      new ScanCommand({ TableName: TABLES.jobApplications })
-    );
-    return fromDynamoItems(Items).sort(byDateAppliedDesc);
-  }
-  const cursor = jobApplicationsCollection
-    .find({})
-    .sort({ dateApplied: -1, createdAt: -1 });
-  return cursor.toArray();
+  const items = await fetchAll(ScanCommand, {
+    TableName: TABLES.jobApplications,
+  });
+  return fromDynamoItems(items).sort(byDateAppliedDesc);
 }
 
 async function create(job) {
   const _id = newId();
   const doc = { _id, ...job };
-  await jobApplicationsCollection.insertOne(doc);
-
-  await bestEffortDynamo("jobApplications.create", () =>
-    docClient.send(
-      new PutCommand({
-        TableName: TABLES.jobApplications,
-        Item: toDynamoItem(doc),
-      })
-    )
+  await docClient.send(
+    new PutCommand({ TableName: TABLES.jobApplications, Item: toDynamoItem(doc) })
   );
 
   return doc;
 }
 
 async function update(id, updateFields) {
-  const query = { $or: [{ _id: toMongoId(id) }, { _id: String(id) }] };
-  const result = await jobApplicationsCollection.updateOne(
-    query,
-    { $set: updateFields }
+  // Merge into the current item and replace it whole, so partial
+  // updates never touch embedded lists (stages) piecemeal.
+  const { Item } = await docClient.send(
+    new GetCommand({
+      TableName: TABLES.jobApplications,
+      Key: { id },
+      ConsistentRead: true,
+    })
   );
+  if (!Item) return { acknowledged: true, modified: 0 };
 
-  // Re-read the authoritative doc and replace the whole DynamoDB item, same
-  // as the calendar-notes repository: cheaper than translating partial
-  // updates when embedded lists (stages) are involved.
-  await bestEffortDynamo("jobApplications.update", async () => {
-    const doc = await jobApplicationsCollection.findOne(query);
-    if (!doc) return;
-    await docClient.send(
-      new PutCommand({
-        TableName: TABLES.jobApplications,
-        Item: { ...toDynamoItem(doc), id },
-      })
-    );
-  });
-
-  return {
-    acknowledged: result.acknowledged,
-    modified: result.modifiedCount,
-  };
+  const updated = await sendIfConditionHolds(
+    new PutCommand({
+      TableName: TABLES.jobApplications,
+      Item: toDynamoItem({ ...fromDynamoItem(Item), ...updateFields }),
+      ConditionExpression: "attribute_exists(id)",
+    })
+  );
+  return { acknowledged: true, modified: updated ? 1 : 0 };
 }
 
 async function remove(id) {
-  const result = await jobApplicationsCollection.deleteOne({
-    $or: [{ _id: toMongoId(id) }, { _id: String(id) }],
-  });
-
-  if (result.deletedCount > 0) {
-    await bestEffortDynamo("jobApplications.remove", () =>
-      docClient.send(
-        new DeleteCommand({ TableName: TABLES.jobApplications, Key: { id } })
-      )
-    );
-  }
-
-  return {
-    acknowledged: result.acknowledged,
-    deletedCount: result.deletedCount,
-  };
+  return deleteItem(TABLES.jobApplications, { id });
 }
 
 module.exports = {
