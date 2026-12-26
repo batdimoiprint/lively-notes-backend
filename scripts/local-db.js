@@ -61,7 +61,6 @@ const KEYS = {
   pushSubscriptions: { hash: "endpoint" },
   igPosts: { hash: "url", indexes: { "owner-createdAt-index": ["ownerUsername", "createdAt"] } },
   user: { hash: "id" },
-  edenEntries: { hash: "id" },
   socketConnections: { hash: "id" },
 };
 // Real devices would get duplicate reminders from the local loop, and real

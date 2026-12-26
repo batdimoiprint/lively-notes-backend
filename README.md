@@ -18,7 +18,6 @@ Minimal Express.js backend for the Lively Notes app implementing notes CRUD, Clo
 * DynamoDB data layer (`repositories/`)
 * Live updates over WebSocket
 * Read-only API for the Markdown memory vault
-* EDEN notebook (daily standup entries)
 
 # Local development
 
@@ -46,10 +45,6 @@ Each change goes through `broadcastSyncEvent()` in `service/sync.service.js`. It
 
 `GET /api/vault/files` lists the Markdown files and `GET /api/vault/file?path=` returns one. Both need a session, and nothing is ever written. The files come from an S3 bucket (`VAULT_S3_BUCKET`) or a local folder (`VAULT_DIR`).
 
-# EDEN notebook
-
-`/api/eden` stores the daily standup entries: `GET` lists them, newest day first, and `POST`, `PATCH`, and `DELETE` change one. `POST /api/eden/import` takes up to 100 existing entries and never replaces a stored entry with an older version, so it is safe to repeat. `scripts/import-eden.js` does the same from a JSON file.
-
 # Environment Variables
 
 Loaded from `.env` (production), `.env.staging` (staging), or `.env.local` (everything else) — see `server.js`. `ENV_FILE` names another file, and then only that one is read.
@@ -64,7 +59,7 @@ Loaded from `.env` (production), `.env.staging` (staging), or `.env.local` (ever
 | `APIFY_URL`, `APIFY_USER_ID`, `APIFY_PAT` | Apify Instagram scraper |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push |
 | `AWS_REGION` | DynamoDB region for local runs (`ap-southeast-1`); reserved/auto-set on Lambda |
-| `DDB_TABLE_NOTES`, `DDB_TABLE_SECTIONS`, `DDB_TABLE_TODOS`, `DDB_TABLE_CALENDAR_NOTES`, `DDB_TABLE_SETTINGS`, `DDB_TABLE_PUSH_SUBSCRIPTIONS`, `DDB_TABLE_IG_POSTS`, `DDB_TABLE_USER`, `DDB_TABLE_JOB_APPLICATIONS`, `DDB_TABLE_SOCKET_CONNECTIONS`, `DDB_TABLE_EDEN_ENTRIES` | DynamoDB table names. The defaults are in `db/dynamo.js` |
+| `DDB_TABLE_NOTES`, `DDB_TABLE_SECTIONS`, `DDB_TABLE_TODOS`, `DDB_TABLE_CALENDAR_NOTES`, `DDB_TABLE_SETTINGS`, `DDB_TABLE_PUSH_SUBSCRIPTIONS`, `DDB_TABLE_IG_POSTS`, `DDB_TABLE_USER`, `DDB_TABLE_JOB_APPLICATIONS`, `DDB_TABLE_SOCKET_CONNECTIONS` | DynamoDB table names. The defaults are in `db/dynamo.js` |
 | `WS_URL` | WebSocket address on AWS (`wss://…/prod`). Leave it out locally |
 | `VAULT_S3_BUCKET` or `VAULT_DIR` | Where the memory vault is. `VAULT_AWS_PROFILE` names the profile for the bucket on local runs |
 
@@ -84,8 +79,7 @@ The deployed functions use the entries in `lambda/*.mjs`. Each one reads the sec
 
 * `scripts/build-lambda.mjs` — builds the deployment package (`npm run build:lambda`)
 * `scripts/check-lambda.mjs` — loads each function of that package once (`npm run check:lambda`)
-* `scripts/aws-setup.sh` — run with admin AWS credentials before merging; creates the WebSocket API with its function and connection table, the EDEN table, the vault and EDEN routes, and the permissions for them
+* `scripts/aws-setup.sh` — run with admin AWS credentials before merging; creates the WebSocket API with its function and connection table, the vault route, and the permissions for them
 * `scripts/local-db.js` — fills DynamoDB Local (`npm run db:sample`, `npm run db:review`)
-* `scripts/import-eden.js <file>` — stores EDEN notebook entries from a JSON file
 * `scripts/backfill-ig-colors.js [--dry-run]` — fills in missing color data on Instagram posts
 * `scripts/seed-job-applications.js` — seeds example job applications

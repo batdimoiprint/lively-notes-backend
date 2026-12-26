@@ -535,61 +535,6 @@ test("the vault lists and reads Markdown, and nothing outside it", async () => {
   assert.equal((await call("GET", "/api/vault/file?path=a.md&path=b.md")).status, 400);
 });
 
-test("EDEN entries can be added, changed, and deleted", async () => {
-  const entry = { title: " TASKS 12-26-26 ", date: "2026-12-26", whatIWillDoToday: "Write tests" };
-  const _id = randomUUID();
-  const first = await call("POST", "/api/eden", { _id, ...entry });
-  assert.equal(first.status, 201);
-  assert.equal(first.data.title, "TASKS 12-26-26");
-  assert.equal((await call("POST", "/api/eden", { _id, ...entry, title: "again" })).data.title, first.data.title);
-
-  assert.equal((await call("PATCH", "/api/eden", { _id, blockers: "None" })).status, 200);
-  const stored = (await call("GET", "/api/eden")).data;
-  assert.equal(stored.find((e) => e._id === _id).blockers, "None");
-  assert.equal(stored.find((e) => e._id === _id).whatIWillDoToday, "Write tests");
-  assert.deepEqual(stored.map((e) => e.date), stored.map((e) => e.date).sort().reverse());
-
-  for (const [method, body] of [
-    ["POST", { ...entry, title: " " }],
-    ["POST", { ...entry, date: "2026-02-31" }],
-    ["POST", { ...entry, notes: 5 }],
-    ["PATCH", { _id }],
-    ["PATCH", { _id, title: "" }],
-    ["DELETE", {}],
-  ]) {
-    assert.equal((await call(method, "/api/eden", body)).status, 400);
-  }
-  assert.equal((await call("DELETE", "/api/eden", { _id })).status, 200);
-  assert.equal((await call("DELETE", "/api/eden", { _id })).status, 404);
-  assert.equal((await call("PATCH", "/api/eden", { _id, title: "gone" })).status, 404);
-});
-
-test("importing EDEN entries keeps the newest version of each", async () => {
-  const entry = {
-    _id: "eden-task-2026-01-05",
-    title: "TASKS 1-5-26",
-    date: "2026-01-05",
-    rawContent: "as written",
-    createdAt: "2026-01-05T09:00:00.000Z",
-    updatedAt: "2026-01-05T09:00:00.000Z",
-  };
-  const send = async (...entries) => (await call("POST", "/api/eden/import", { entries })).data;
-  const read = async () => (await call("GET", "/api/eden")).data.find((e) => e._id === entry._id);
-
-  assert.deepEqual(await send(entry), { importedCount: 1 });
-  assert.equal((await read()).createdAt, entry.createdAt);
-  assert.deepEqual(await send(entry), { importedCount: 0 });
-
-  await call("PATCH", "/api/eden", { _id: entry._id, blockers: "changed here" });
-  assert.deepEqual(await send({ ...entry, blockers: "older" }), { importedCount: 0 });
-  assert.equal((await read()).blockers, "changed here");
-  assert.equal((await read()).rawContent, undefined);
-
-  assert.deepEqual(await send({ ...entry, updatedAt: "2099-01-01T00:00:00.000Z" }), { importedCount: 1 });
-  assert.equal((await call("POST", "/api/eden/import", { entries: [] })).status, 400);
-  assert.equal((await call("POST", "/api/eden/import", { entries: [{ ...entry, _id: "../x" }] })).status, 400);
-});
-
 test("a reminder stays due until a device receives it", async (t) => {
   const past = new Date(Date.now() - 60_000).toISOString();
   const add = async (fields) => {

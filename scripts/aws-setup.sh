@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Creates what the realtime, vault, and EDEN features need on AWS: the WebSocket
-# API with its function and connection list, the EDEN table, the routes, and the
-# permissions.
+# Creates what the realtime and vault features need on AWS: the WebSocket API with
+# its function and connection list, the vault route, and the permissions.
 #
 #   AWS_PROFILE=<admin profile> scripts/aws-setup.sh
 #
@@ -15,7 +14,6 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 HTTP_API=1ai6l6vwae
 VAULT_BUCKET=batdimoiprint-memory-vault
 CONNECTIONS=lively-notes-socket-connections
-EDEN=lively-notes-eden-entries
 SOCKET_ROLE=lively-socket-role
 SOCKET_FN=lively-socket-fn
 SOCKET_API=lively-notes-realtime
@@ -47,16 +45,13 @@ add_table() { # table name; its key is "id"
   aws dynamodb wait table-exists --table-name "$1"
 }
 
-echo "Tables: $CONNECTIONS, $EDEN"
+echo "Table: $CONNECTIONS"
 add_table "$CONNECTIONS"
 if [ "$(aws dynamodb describe-time-to-live --table-name "$CONNECTIONS" \
   --query TimeToLiveDescription.TimeToLiveStatus --output text)" = DISABLED ]; then
   aws dynamodb update-time-to-live --table-name "$CONNECTIONS" \
     --time-to-live-specification Enabled=true,AttributeName=expiresAt >/dev/null
 fi
-add_table "$EDEN"
-retry aws dynamodb update-continuous-backups --table-name "$EDEN" \
-  --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true
 
 echo "WebSocket API: $SOCKET_API"
 SOCKET_API_ID=$(aws apigatewayv2 get-apis \
@@ -161,7 +156,7 @@ for role in lively-content-role lively-todos-role lively-calendar-role lively-re
   put_policy "$role" lively-sync-state "$SYNC_STATE"
 done
 
-echo "Vault and EDEN: /api/vault, /api/eden"
+echo "Vault: /api/vault"
 put_policy lively-content-role lively-vault-read '{
   "Effect": "Allow",
   "Action": "s3:ListBucket",
@@ -171,15 +166,8 @@ put_policy lively-content-role lively-vault-read '{
   "Action": "s3:GetObject",
   "Resource": "arn:aws:s3:::'$VAULT_BUCKET'/*"
 }'
-put_policy lively-content-role lively-eden-entries '{
-  "Effect": "Allow",
-  "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Scan"],
-  "Resource": "'$(table_arn "$EDEN")'"
-}'
 CONTENT=$(routes "$HTTP_API" | jq -r '.Items[] | select(.RouteKey == "ANY /api/notes").Target')
-for route in 'ANY /api/vault/{proxy+}' 'ANY /api/eden' 'ANY /api/eden/{proxy+}'; do
-  add_route "$HTTP_API" "$route" "${CONTENT#integrations/}"
-done
+add_route "$HTTP_API" 'ANY /api/vault/{proxy+}' "${CONTENT#integrations/}"
 
 echo "Function settings"
 set_variables() { # function, JSON object with the variables to add
